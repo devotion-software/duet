@@ -4,8 +4,23 @@
 		{
 			"name": "dev",
 			"runtimeExecutable": "bun",
-			"runtimeArgs": ["run", "dev"],
+			"runtimeArgs": [
+				"run",
+				"dev"
+			],
 			"port": 5180
+		},
+		{
+			"name": "dev-alt",
+			"runtimeExecutable": "bun",
+			"runtimeArgs": [
+				"run",
+				"dev",
+				"--port",
+				"5181",
+				"--strictPort"
+			],
+			"port": 5181
 		}
 	]
 }
