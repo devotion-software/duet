@@ -560,7 +560,8 @@
 					title={todo.completed ? 'Reopen' : undefined}
 				>
 					{#if todo.notDoing}<Icon name="ban" size={13} />
-					{:else if todo.completed}<Icon name="check" size={13} strokeWidth={3} />{/if}
+					{:else if todo.completed}<Icon name="check" size={13} strokeWidth={3} />
+					{:else}<Icon name="check-circle" size={13} />{/if}
 					<span>{todo.notDoing ? 'Not doing' : todo.completed ? 'Completed' : 'Done'}</span>
 				</button>
 				{#if !todo.completed}

@@ -192,12 +192,27 @@
 		if (!menuOpen || !menuEl || !menuHost) return;
 		void submenu;
 		const host = menuHost.getBoundingClientRect();
-		const below = window.innerHeight - host.bottom - 8;
-		const above = host.top - 8;
+		// Room either side, less the 4px gap to the row and an 8px screen margin.
+		const below = window.innerHeight - host.bottom - 12;
+		const above = host.top - 12;
+		// Measure the natural height, not one capped or shifted for a previous submenu.
+		menuEl.style.maxHeight = '';
+		menuEl.style.top = '';
+		menuEl.style.bottom = '';
 		const needed = menuEl.offsetHeight;
 		menuUp = needed > below && above > below;
 		const available = menuUp ? above : below;
-		menuEl.style.maxHeight = needed > available ? `${Math.max(available, 80)}px` : '';
+		if (needed <= available) return;
+		// Doesn't fit on either side: slide it along the row towards the middle of
+		// the screen so it stays whole (the calendar shouldn't have to scroll), and
+		// only cap its height when it's taller than the whole viewport.
+		const overflow = needed - available;
+		const room = (menuUp ? below : above) + host.height;
+		if (overflow <= room) {
+			menuEl.style[menuUp ? 'bottom' : 'top'] = `calc(100% + 4px - ${overflow}px)`;
+		} else {
+			menuEl.style.maxHeight = `${Math.max(available, 80)}px`;
+		}
 	});
 
 	function handleCheckClick(id: string, e: MouseEvent) {

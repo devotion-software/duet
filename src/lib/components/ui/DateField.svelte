@@ -679,10 +679,13 @@
 		color: var(--text);
 	}
 
+	/* minmax(0, 1fr) rather than 1fr: a plain 1fr column can't shrink below its
+	   content's min-content size, which some engines (Firefox) inflate for square
+	   day buttons, pushing the Saturday column out of a narrow menu. */
 	.weekdays,
 	.grid {
 		display: grid;
-		grid-template-columns: repeat(7, 1fr);
+		grid-template-columns: repeat(7, minmax(0, 1fr));
 	}
 	.weekdays {
 		margin-top: var(--space-1);
@@ -697,7 +700,10 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		aspect-ratio: 1;
+		/* A fixed height rather than aspect-ratio, so the grid's height doesn't
+		   depend on how each browser resolves the column widths. */
+		min-width: 0;
+		height: 32px;
 		margin: 1px;
 		border-radius: var(--radius-sm);
 		font-size: var(--text-sm);
