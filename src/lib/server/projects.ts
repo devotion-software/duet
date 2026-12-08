@@ -16,6 +16,7 @@ import { user } from './db/auth.schema';
 import { newId, newToken, slugify } from './ids';
 import { putObject, deleteObject } from './storage';
 import { sendProjectInviteEmail } from './email';
+import { heldSql } from './waiting';
 import { buildSidebar, type ProjectFolder, type SidebarItem } from '../sidebar';
 import { LIST_WIDTH } from '../palette';
 
@@ -51,7 +52,7 @@ export interface ProjectSummary {
 	countSubtasks: boolean;
 	/** Open tasks, counting subtasks only if `countSubtasks` is set. */
 	openCount: number;
-	/** `openCount` without the tasks on hold: what the sidebar shows. */
+	/** `openCount` without the tasks on hold or waiting on another open task: what the sidebar shows. */
 	activeCount: number;
 	totalCount: number;
 }
@@ -101,8 +102,8 @@ export async function listUserProjects(
 					projectId: todos.projectId,
 					open: sql<number>`sum(case when ${todos.completed} = false then 1 else 0 end)`,
 					openRoots: sql<number>`sum(case when ${todos.completed} = false and ${todos.parentId} is null then 1 else 0 end)`,
-					active: sql<number>`sum(case when ${todos.completed} = false and ${todos.onHoldAt} is null then 1 else 0 end)`,
-					activeRoots: sql<number>`sum(case when ${todos.completed} = false and ${todos.onHoldAt} is null and ${todos.parentId} is null then 1 else 0 end)`,
+					active: sql<number>`sum(case when ${todos.completed} = false and not ${heldSql()} then 1 else 0 end)`,
+					activeRoots: sql<number>`sum(case when ${todos.completed} = false and not ${heldSql()} and ${todos.parentId} is null then 1 else 0 end)`,
 					total: sql<number>`count(*)`
 				})
 				.from(todos)

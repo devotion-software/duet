@@ -1,4 +1,4 @@
-import { hydrateTodo, isOnHold, isToTest, type Todo } from '#lib/types';
+import { hydrateTodo, isToTest, type Todo } from '#lib/types';
 import { ancestorsOf, buildChildren, withDescendants } from '#lib/todoTree';
 import { toasts } from '#lib/components/ui/toast.svelte';
 import type { GroupAs } from '#lib/parseImport';
@@ -87,10 +87,6 @@ export class TodosController {
 	/** Open tasks awaiting testing. */
 	get toTest() {
 		return this.items.filter(isToTest).sort(sortOpen);
-	}
-	/** Open tasks put on hold. */
-	get onHold() {
-		return this.items.filter(isOnHold).sort(sortOpen);
 	}
 	get done() {
 		return this.items.filter((t) => t.completed).sort(sortDone);

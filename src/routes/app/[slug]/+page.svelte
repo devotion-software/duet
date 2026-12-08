@@ -89,11 +89,11 @@
 
 	// Keep the sidebar's count in step with ticks and SSE updates. Left set after
 	// unmount so navigating away doesn't fall back to the stale server-loaded count.
-	// Tasks on hold are parked, so the sidebar leaves them out.
+	// Held tasks (on hold, or waiting on another) are parked, so the sidebar leaves them out.
 	$effect(() => {
 		const id = data.project.id;
 		const open = data.project.countSubtasks ? controller.open : controller.openRoots;
-		liveCounts[id] = { open: open.length, active: open.filter((t) => !isOnHold(t)).length };
+		liveCounts[id] = { open: open.length, active: open.filter((t) => !isHeld(t)).length };
 	});
 
 	// Live updates via SSE, re-subscribing per project.
@@ -234,6 +234,10 @@
 	// out of the way. On hold wins when a task is both.
 	const tasksById = $derived(new Map(controller.items.map((t) => [t.id, t])));
 	const waitingOn = (t: Todo) => openDependencyCount(t, tasksById);
+	// For counts, a task waiting on another open task is as parked as one on hold.
+	const isHeld = (t: Todo) => !t.completed && (isOnHold(t) || waitingOn(t) > 0);
+	const heldCount = $derived(controller.open.filter(isHeld).length);
+	const toTestCount = $derived(controller.toTest.filter((t) => !isHeld(t)).length);
 	const openRoots = $derived(sorted(shown(controller.openRoots)));
 	const onHoldTodos = $derived(openRoots.filter(isOnHold));
 	const waitingTodos = $derived(openRoots.filter((t) => !isOnHold(t) && waitingOn(t) > 0));
@@ -548,7 +552,7 @@
 			.filter((t): t is Todo => !!t && !t.completed && (!!project?.countSubtasks || roots.has(t.id)));
 		liveCounts[target.id] = {
 			open: before.open + moved.length,
-			active: before.active + moved.filter((t) => !isOnHold(t)).length
+			active: before.active + moved.filter((t) => !isHeld(t)).length
 		};
 		const ok = await controller.moveManyToProject(ids, target.id, target.name);
 		if (!ok) liveCounts[target.id] = before;
@@ -1050,9 +1054,9 @@
 					<p class="desc" title={data.project.description}>{data.project.description}</p>
 				{/if}
 				<p class="counts">
-					{controller.open.length - controller.toTest.length - controller.onHold.length} open
-					{#if controller.toTest.length > 0}· {controller.toTest.length} to test{/if}
-					{#if controller.onHold.length > 0}· {controller.onHold.length} on hold{/if}
+					{controller.open.length - toTestCount - heldCount} open
+					{#if toTestCount > 0}· {toTestCount} to test{/if}
+					{#if heldCount > 0}· {heldCount} on hold{/if}
 					· {controller.done.length}
 					done
 					{#if humanMemberCount > 1}· {humanMemberCount} members{/if}
