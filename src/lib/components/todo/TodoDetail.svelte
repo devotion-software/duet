@@ -32,6 +32,7 @@
 		type Category,
 		type Member,
 		type Attachment,
+		type MoveTarget,
 		type TodoRef
 	} from '#lib/types';
 	import type { NewTodoInput } from '#lib/stores/todos.svelte';
@@ -82,8 +83,8 @@
 		/** Name of the task's current project, for the move picker. */
 		projectName?: string;
 		/** Other projects the user can edit, to move this task to. */
-		moveTargets?: { id: string; name: string }[];
-		onMoveToProject?: (projectId: string, projectName: string) => void;
+		moveTargets?: MoveTarget[];
+		onMoveToProject?: (target: MoveTarget) => void;
 		onAddSubtask: (title: string) => Promise<unknown>;
 		/** Focus the title field, cursor at the end, as soon as the panel opens. */
 		focusTitle?: boolean;
@@ -749,18 +750,18 @@
 
 				{#if canEdit && onMoveToProject && moveTargets.length}
 					<label class="attr">
-						<span class="attr-label"><Icon name="folder-plus" size={14} /> Project</span>
+						<span class="attr-label"><Icon name="folder-input" size={14} /> Project</span>
 						<Select
 							size="sm"
 							value={todo.projectId}
 							aria-label="Move to project"
 							options={[
 								{ value: todo.projectId, label: projectName ?? 'This project' },
-								...moveTargets.map((p) => ({ value: p.id, label: p.name }))
+								...moveTargets.map((p) => ({ value: p.id, label: p.name, group: p.group }))
 							]}
 							onvalue={(v) => {
 								const target = moveTargets.find((p) => p.id === v);
-								if (target) onMoveToProject(target.id, target.name);
+								if (target) onMoveToProject(target);
 							}}
 						/>
 					</label>

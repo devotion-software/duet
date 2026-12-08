@@ -51,6 +51,15 @@ function sortDone(a: Todo, b: Todo) {
 	return (b.completedAt?.getTime() ?? 0) - (a.completedAt?.getTime() ?? 0);
 }
 
+/** What a task's status was when it was closed, so Undo can put it back. */
+type ClosedState = Pick<Todo, 'id' | 'startedAt' | 'testingAt' | 'onHoldAt'>;
+const closedState = (t: Todo): ClosedState => ({
+	id: t.id,
+	startedAt: t.startedAt,
+	testingAt: t.testingAt,
+	onHoldAt: t.onHoldAt
+});
+
 export class TodosController {
 	projectId: string;
 	clientId = Math.random().toString(36).slice(2);
@@ -230,7 +239,7 @@ export class TodosController {
 		const nextCompleted = !todo.completed;
 		// Reopening forgets which closed tasks were not doing; keep that in case it fails.
 		const wasNotDoing = new Set(this.items.filter((t) => t.notDoing).map((t) => t.id));
-		const snapshot = this.#cascadeCompleted(id, nextCompleted, notDoing).map((t) => ({ ...t }));
+		const snapshot = this.#cascadeCompleted(id, nextCompleted, notDoing).map(closedState);
 		const verb = notDoing ? 'Not doing' : 'Completed';
 		const toastId = nextCompleted
 			? toasts.success(`${verb} “${todo.title}”`, 6000, {
@@ -259,8 +268,8 @@ export class TodosController {
 		}
 	}
 
-	/** Reopen the tasks a completion closed, restarting any that were in progress. */
-	async #undoComplete(closed: Pick<Todo, 'id' | 'startedAt'>[]) {
+	/** Reopen the tasks a completion closed, each back in the status it had (in progress, to test, on hold). */
+	async #undoComplete(closed: ClosedState[]) {
 		for (const prev of closed) {
 			const cur = this.items.find((t) => t.id === prev.id);
 			if (!cur) continue;
@@ -268,12 +277,20 @@ export class TodosController {
 			cur.completedAt = null;
 			cur.notDoing = false;
 			cur.startedAt = prev.startedAt;
+			cur.testingAt = prev.testingAt;
+			cur.onHoldAt = prev.onHoldAt;
 		}
-		const started = closed.filter((t) => t.startedAt).map((t) => t.id);
-		const idle = closed.filter((t) => !t.startedAt).map((t) => t.id);
+		// Each status setter also reopens, so one request per status puts every task back.
+		const ids = (pick: (t: ClosedState) => unknown) => closed.filter(pick).map((t) => t.id);
+		const started = ids((t) => t.startedAt);
+		const testing = ids((t) => t.testingAt);
+		const held = ids((t) => t.onHoldAt);
+		const idle = ids((t) => !t.startedAt && !t.testingAt && !t.onHoldAt);
 		const ok = await Promise.all([
 			idle.length ? this.bulkUpdate(idle, { completed: false }) : true,
-			started.length ? this.bulkUpdate(started, { inProgress: true }) : true
+			started.length ? this.bulkUpdate(started, { inProgress: true }) : true,
+			testing.length ? this.bulkUpdate(testing, { toTest: true }) : true,
+			held.length ? this.bulkUpdate(held, { onHold: true }) : true
 		]);
 		if (ok.includes(false)) this.onRefetch?.();
 	}
@@ -367,18 +384,28 @@ export class TodosController {
 	}
 
 	/** Move a task and its subtasks to another project; they leave this list on success. */
-	async moveToProject(id: string, projectId: string, projectName: string): Promise<boolean> {
-		const todo = this.items.find((t) => t.id === id);
-		if (!todo) return false;
-		const gone = this.withDescendants([id]);
+	moveToProject(id: string, projectId: string, projectName: string): Promise<boolean> {
+		return this.moveManyToProject([id], projectId, projectName);
+	}
+
+	/** Move tasks (and their subtasks) to another project; they leave this list right away. */
+	async moveManyToProject(ids: string[], projectId: string, projectName: string): Promise<boolean> {
+		const roots = ids.filter((id) => this.items.some((t) => t.id === id));
+		if (!roots.length) return false;
+		const gone = this.withDescendants(roots);
 		const prev = this.items;
+		const first = prev.find((t) => t.id === roots[0])!;
 		this.items = this.items.filter((t) => !gone.has(t.id));
 		try {
-			await this.#fetch(`${this.#base()}/todos/${id}/move`, {
+			await this.#fetch(`${this.#base()}/todos/bulk/move`, {
 				method: 'POST',
-				body: JSON.stringify({ projectId })
+				body: JSON.stringify({ ids: roots, projectId })
 			});
-			toasts.success(`Moved “${todo.title}” to ${projectName}`);
+			toasts.success(
+				roots.length === 1
+					? `Moved “${first.title}” to ${projectName}`
+					: `Moved ${roots.length} tasks to ${projectName}`
+			);
 			return true;
 		} catch (e) {
 			this.items = prev;
@@ -421,7 +448,7 @@ export class TodosController {
 			? [...this.withDescendants(ids)]
 					.map((id) => this.items.find((t) => t.id === id))
 					.filter((t): t is Todo => !!t && !t.completed)
-					.map((t) => ({ id: t.id, startedAt: t.startedAt }))
+					.map(closedState)
 			: [];
 		try {
 			const res = await this.#fetch(`${this.#base()}/todos/bulk`, {

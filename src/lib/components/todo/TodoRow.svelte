@@ -16,6 +16,7 @@
 		isOnHold,
 		type Category,
 		type Member,
+		type MoveTarget,
 		type RowField,
 		type Tag,
 		type Todo
@@ -77,6 +78,10 @@
 		onBulkUpdate?: (patch: BulkPatchInput) => void;
 		onBulkDelete?: () => void;
 		onBulkCopyForAI?: () => void;
+		/** Projects this task can be moved to, labelled by sidebar folder. */
+		moveTargets?: MoveTarget[];
+		onMoveToProject?: (id: string, target: MoveTarget) => void;
+		onBulkMove?: (target: MoveTarget) => void;
 	}
 	let {
 		todo,
@@ -116,7 +121,10 @@
 		selectedTodos = [],
 		onBulkUpdate,
 		onBulkDelete,
-		onBulkCopyForAI
+		onBulkCopyForAI,
+		moveTargets = [],
+		onMoveToProject,
+		onBulkMove
 	}: Props = $props();
 
 	const copied = new Copied();
@@ -162,12 +170,12 @@
 	const bulkAllDone = $derived(bulkMode && selectedTodos.every((t) => t.completed));
 	let menuOpen = $state(false);
 
-	type Submenu = 'deadline' | 'assignee' | 'urgency' | 'size' | 'category' | 'tags';
+	type Submenu = 'deadline' | 'assignee' | 'urgency' | 'size' | 'category' | 'tags' | 'project';
 	// The menu drills into one field at a time rather than flying out, so it never runs off-screen.
 	let submenu = $state<Submenu | null>(null);
 	let newTagName = $state('');
 	let newCategoryName = $state('');
-	const SUBMENUS: { key: Submenu; label: string; icon: IconName }[] = [
+	const SUBMENUS: { key: Exclude<Submenu, 'project'>; label: string; icon: IconName }[] = [
 		{ key: 'deadline', label: 'Deadline', icon: 'calendar' },
 		{ key: 'assignee', label: 'Assignee', icon: 'user' },
 		{ key: 'urgency', label: 'Urgency', icon: 'flag' },
@@ -236,6 +244,12 @@
 		if (bulkMode) onBulkUpdate?.({ addTagIds: [tag.id] });
 		else onUpdate?.(todo.id, { tagIds: [...todo.tags.map((t) => t.id), tag.id] });
 	}
+	const canMove = $derived(moveTargets.length > 0 && (bulkMode ? !!onBulkMove : !!onMoveToProject));
+	function moveTo(target: MoveTarget) {
+		closeMenu();
+		if (bulkMode) onBulkMove?.(target);
+		else onMoveToProject?.(todo.id, target);
+	}
 	async function addNewCategory() {
 		const name = newCategoryName.trim();
 		if (!name || !onCreateCategory) return;
@@ -247,7 +261,25 @@
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && menuOpen && (submenu ? (submenu = null) : closeMenu())} />
 
-{#snippet fieldMenu(key: Submenu)}
+{#snippet projectMenu()}
+	<button class="menu-item menu-back" onclick={() => (submenu = null)}>
+		<Icon name="chevron-left" size={14} />
+		Move to project
+	</button>
+	<hr />
+	<div class="menu-list">
+		{#each moveTargets as p, i (p.id)}
+			{#if p.group && p.group !== moveTargets[i - 1]?.group}
+				<p class="menu-group">{p.group}</p>
+			{/if}
+			<button class="menu-item" onclick={() => moveTo(p)}>
+				<span class="truncate">{p.name}</span>
+			</button>
+		{/each}
+	</div>
+{/snippet}
+
+{#snippet fieldMenu(key: Exclude<Submenu, 'project'>)}
 	{@const meta = SUBMENUS.find((m) => m.key === key)!}
 	<button class="menu-item menu-back" onclick={() => (submenu = null)}>
 		<Icon name="chevron-left" size={14} />
@@ -532,7 +564,9 @@
 							{#if bulkMode}
 								<p class="menu-bulk-note">Applies to {bulkCount} selected tasks</p>
 							{/if}
-							{#if submenu}
+							{#if submenu === 'project'}
+								{@render projectMenu()}
+							{:else if submenu}
 								{@render fieldMenu(submenu)}
 							{:else}
 								{#if !bulkMode}
@@ -628,6 +662,13 @@
 										}}
 									>
 										<Icon name="corner-up-left" size={15} /> Move out a level
+									</button>
+								{/if}
+								{#if canMove}
+									<button class="menu-item" onclick={() => (submenu = 'project')}>
+										<Icon name="folder-input" size={15} />
+										Move to project
+										<span class="menu-trail"><Icon name="chevron-right" size={14} /></span>
 									</button>
 								{/if}
 								<button
@@ -1036,6 +1077,14 @@
 		flex-shrink: 0;
 		border-radius: var(--radius-full);
 		background: var(--c);
+	}
+	.menu-group {
+		padding: var(--space-2) var(--space-3) var(--space-1);
+		font-size: var(--text-xs);
+		font-weight: var(--weight-semibold);
+		color: var(--text-faint);
+		text-transform: uppercase;
+		letter-spacing: 0.03em;
 	}
 	.menu-empty {
 		padding: var(--space-2) var(--space-3);

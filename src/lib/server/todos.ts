@@ -713,24 +713,27 @@ export async function deleteTodo(projectId: string, todoId: string, actorId: str
 export class MoveError extends Error {}
 
 /**
- * Move a task, with all its subtasks, to another project. It lands at the top of
- * the target's list (a subtask becomes top-level there). Categories and tags are
- * matched by name in the target, created if missing; an assignee who isn't a
+ * Move tasks, with all their subtasks, to another project. They land at the top of
+ * the target's list in their current order (a subtask becomes top-level there; one
+ * whose ancestor is also being moved just goes along with it). Categories and tags
+ * are matched by name in the target, created if missing; an assignee who isn't a
  * member there is cleared. Dependencies that would cross projects are dropped;
- * links, attachments and history go with the task. Returns the moved ids
- * (root first), or null if the task isn't a live task in `fromProjectId`.
+ * links, attachments and history go with the tasks. Returns the moved ids (roots
+ * first), or null if none of them is a live task in `fromProjectId`.
  */
-export async function moveTodoToProject(
+export async function moveTodosToProject(
 	fromProjectId: string,
-	todoId: string,
+	todoIds: string[],
 	toProjectId: string,
 	actorId: string
 ): Promise<string[] | null> {
-	if (fromProjectId === toProjectId) throw new MoveError('The task is already in that project');
+	if (fromProjectId === toProjectId) throw new MoveError('The tasks are already in that project');
 	return db.transaction(async (tx) => {
 		const tree = await loadTree(tx, fromProjectId);
-		if (!tree.has(todoId)) return null;
-		const ids = subtreeLevels(tree, [todoId]).flat();
+		const picked = new Set(todoIds.filter((id) => tree.has(id)));
+		const roots = [...picked].filter((id) => !ancestorsOf(tree, id).some((a) => picked.has(a)));
+		if (!roots.length) return null;
+		const ids = subtreeLevels(tree, roots).flat();
 
 		const rows = await tx
 			.select({
@@ -782,11 +785,20 @@ export async function moveTodoToProject(
 				)
 			);
 
+		// Keep the roots' relative order: the one highest in the list now stays highest.
+		const order = await tx
+			.select({ id: todos.id })
+			.from(todos)
+			.where(inArray(todos.id, roots))
+			.orderBy(asc(todos.sortOrder));
+		const top = await siblingSortOrder(tx, toProjectId, null);
 		await tx.update(todos).set({ projectId: toProjectId }).where(inArray(todos.id, ids));
-		await tx
-			.update(todos)
-			.set({ parentId: null, sortOrder: await siblingSortOrder(tx, toProjectId, null) })
-			.where(eq(todos.id, todoId));
+		for (const [i, r] of order.entries()) {
+			await tx
+				.update(todos)
+				.set({ parentId: null, sortOrder: top + i })
+				.where(eq(todos.id, r.id));
+		}
 		for (const r of rows) {
 			await tx
 				.update(todos)
@@ -806,14 +818,16 @@ export async function moveTodoToProject(
 			if (links.size) await tx.insert(todoTags).values([...links.values()]);
 		}
 
-		await recordEvents(tx, actorId, [
-			{
+		await recordEvents(
+			tx,
+			actorId,
+			roots.map((todoId) => ({
 				todoId,
-				field: 'project',
+				field: 'project' as const,
 				from: names.get(fromProjectId) ?? null,
 				to: names.get(toProjectId) ?? null
-			}
-		]);
+			}))
+		);
 		return ids;
 	});
 }

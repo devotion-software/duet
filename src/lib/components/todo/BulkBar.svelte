@@ -16,7 +16,8 @@
 		type Todo,
 		type Tag,
 		type Category,
-		type Member
+		type Member,
+		type MoveTarget
 	} from '#lib/types';
 	import type { BulkPatchInput } from '#lib/stores/todos.svelte';
 
@@ -34,6 +35,9 @@
 		onClear: () => void;
 		onCreateTag: (name: string) => Promise<Tag | null>;
 		onCreateCategory: (name: string) => Promise<Category | null>;
+		/** Projects the selection can be moved to, labelled by sidebar folder. */
+		moveTargets?: MoveTarget[];
+		onMove?: (target: MoveTarget) => Promise<boolean>;
 	}
 	let {
 		selected,
@@ -48,7 +52,9 @@
 		onSelectAll,
 		onClear,
 		onCreateTag,
-		onCreateCategory
+		onCreateCategory,
+		moveTargets = [],
+		onMove
 	}: Props = $props();
 
 	let busy = $state(false);
@@ -69,6 +75,14 @@
 	// Likewise, if everything selected is already marked to test, the action clears it.
 	const allToTest = $derived(selected.length > 0 && selected.every(isToTest));
 	const allOnHold = $derived(selected.length > 0 && selected.every(isOnHold));
+
+	async function moveTo(projectId: string | null) {
+		const target = moveTargets.find((p) => p.id === projectId);
+		if (!target || !onMove) return;
+		busy = true;
+		await onMove(target);
+		busy = false;
+	}
 
 	async function deleteSelected() {
 		const n = selected.length;
@@ -277,6 +291,19 @@
 				</div>
 			{/if}
 		</div>
+		{#if onMove && moveTargets.length}
+			<Select
+				icon="folder-input"
+				variant="ghost"
+				placement="top"
+				momentary
+				disabled={busy}
+				placeholder="Move to"
+				aria-label="Move to project"
+				options={moveTargets.map((p) => ({ value: p.id, label: p.name, group: p.group }))}
+				onvalue={moveTo}
+			/>
+		{/if}
 	</div>
 
 	<div class="actions">

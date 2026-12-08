@@ -30,8 +30,10 @@
 		type Todo,
 		type Tag,
 		type Category,
+		type MoveTarget,
 		type Urgency
 	} from '#lib/types';
+	import { buildSidebar } from '#lib/sidebar';
 
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -239,11 +241,30 @@
 		groupTodos(openTodos, view.group, { categories: data.categories, tags: data.tags, members: data.members })
 	);
 	// Other non-archived projects this user can edit, as destinations for moving a task.
-	const moveTargets = $derived(
-		data.projects
-			.filter((p) => p.id !== data.project.id && p.status !== 'archived' && p.role !== 'viewer')
-			.map((p) => ({ id: p.id, name: p.name }))
-	);
+	// In sidebar order, labelled by folder; projects outside any folder come first so none
+	// of them reads as belonging to the folder heading above it.
+	const moveTargets = $derived.by((): MoveTarget[] => {
+		const byId = new Map(
+			data.projects
+				.filter((p) => p.id !== data.project.id && p.status !== 'archived' && p.role !== 'viewer')
+				.map((p) => [p.id, p])
+		);
+		const loose: MoveTarget[] = [];
+		const grouped: MoveTarget[] = [];
+		for (const item of buildSidebar(data.folders, data.projects)) {
+			if (item.type === 'project') {
+				const p = byId.get(item.id);
+				if (p) loose.push({ id: p.id, name: p.name });
+				continue;
+			}
+			const folder = data.folders.find((f) => f.id === item.id)?.name;
+			for (const id of item.projectIds) {
+				const p = byId.get(id);
+				if (p) grouped.push({ id: p.id, name: p.name, group: folder });
+			}
+		}
+		return [...loose, ...grouped];
+	});
 	const treeMode = $derived(controller.items.some((t) => t.parentId));
 
 	// Collapsed parents, remembered per project in this browser.
@@ -506,6 +527,25 @@
 		const n = ids.length;
 		if (!confirm(`Delete ${n} task${n === 1 ? '' : 's'}? You can restore them from project settings.`)) return;
 		if (await controller.bulkRemove(ids)) clearSelection();
+	}
+
+	/** Move tasks to another project, bumping its sidebar count right away (this page's own follows its list). */
+	async function moveTasks(ids: string[], target: MoveTarget): Promise<boolean> {
+		const project = data.projects.find((p) => p.id === target.id);
+		const before = liveCounts[target.id] ?? project?.openCount ?? 0;
+		const roots = new Set(ids);
+		const moved = [...controller.withDescendants(ids)]
+			.map((tid) => controller.items.find((t) => t.id === tid))
+			.filter((t): t is Todo => !!t && !t.completed && (!!project?.countSubtasks || roots.has(t.id)));
+		liveCounts[target.id] = before + moved.length;
+		const ok = await controller.moveManyToProject(ids, target.id, target.name);
+		if (!ok) liveCounts[target.id] = before;
+		return ok;
+	}
+	async function moveSelected(target: MoveTarget): Promise<boolean> {
+		const ok = await moveTasks([...selectedIds], target);
+		if (ok) clearSelection();
+		return ok;
 	}
 
 	async function refocusAt(at: number) {
@@ -921,6 +961,9 @@
 		onBulkUpdate={canEdit ? (patch) => controller.bulkUpdate([...selectedIds], patch) : undefined}
 		onBulkDelete={canEdit ? bulkDeleteFromMenu : undefined}
 		onBulkCopyForAI={copySelectedForAI}
+		moveTargets={canEdit ? moveTargets : []}
+		onMoveToProject={(id, target) => moveTasks([id], target)}
+		onBulkMove={moveSelected}
 	/>
 	{#if (kids.length || addingTo === todo.id) && !isCollapsed(todo.id)}
 		<div class="subtasks" class:capped={depth >= MAX_INDENT} transition:slide={{ duration: 150 }}>
@@ -1259,17 +1302,8 @@
 		clientId={controller.clientId}
 		onTodoChanged={(raw) => controller.merge([raw])}
 		{moveTargets}
-		onMoveToProject={async (projectId, projectName) => {
-			const id = selected!.id;
-			// Bump the target's sidebar count right away (this page's own count follows its task list).
-			const target = data.projects.find((p) => p.id === projectId);
-			const before = liveCounts[projectId] ?? target?.openCount ?? 0;
-			const moved = [...controller.withDescendants([id])]
-				.map((tid) => controller.items.find((t) => t.id === tid))
-				.filter((t): t is Todo => !!t && !t.completed && (target?.countSubtasks || t.id === id));
-			liveCounts[projectId] = before + moved.length;
-			if (await controller.moveToProject(id, projectId, projectName)) selectTodo(null);
-			else liveCounts[projectId] = before;
+		onMoveToProject={async (target) => {
+			if (await moveTasks([selected!.id], target)) selectTodo(null);
 		}}
 		onNotDoing={(id) => controller.toggle(id, true)}
 		onDelete={() => requestDelete(selected!, () => selectTodo(null))}
@@ -1312,6 +1346,8 @@
 		onClear={clearSelection}
 		onCreateTag={createTag}
 		onCreateCategory={createCategory}
+		{moveTargets}
+		onMove={moveSelected}
 	/>
 {/if}
 

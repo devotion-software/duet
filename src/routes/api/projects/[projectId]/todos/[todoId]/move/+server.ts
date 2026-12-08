@@ -1,6 +1,6 @@
 import { json, error } from '@sveltejs/kit';
 import { requireMember } from '#lib/server/guard';
-import { moveTodoToProject, MoveError } from '#lib/server/todos';
+import { moveTodosToProject, MoveError } from '#lib/server/todos';
 import { publish } from '#lib/server/realtime';
 import type { RequestHandler } from './$types';
 
@@ -14,7 +14,7 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 
 	let ids: string[] | null;
 	try {
-		ids = await moveTodoToProject(params.projectId, params.todoId, toProjectId, userId);
+		ids = await moveTodosToProject(params.projectId, [params.todoId], toProjectId, userId);
 	} catch (e) {
 		if (e instanceof MoveError) throw error(400, e.message);
 		throw e;

@@ -122,6 +122,13 @@ export interface TodoLink {
 	} | null;
 }
 
+/** A project a task can be moved to; `group` is its sidebar folder, if any. */
+export interface MoveTarget {
+	id: string;
+	name: string;
+	group?: string;
+}
+
 export interface Todo {
 	id: string;
 	projectId: string;
