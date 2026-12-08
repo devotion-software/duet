@@ -488,6 +488,54 @@
 		if (!canEdit) return;
 		if (e.dataTransfer?.files) uploadFiles(e.dataTransfer.files);
 	}
+	// Files dropped anywhere on the page while the panel is open become attachments.
+	// The Updates section (which sends them to its composer) and the attachments
+	// dropzone handle their own drops first.
+	let pageDragging = $state(false);
+	let dragOverUpdates = $state(false);
+	$effect(() => {
+		if (!canEdit) return;
+		let depth = 0;
+		const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+		const reset = () => {
+			depth = 0;
+			pageDragging = false;
+		};
+		const enter = (e: DragEvent) => {
+			if (!hasFiles(e)) return;
+			depth++;
+			pageDragging = true;
+			dragOverUpdates = !!(e.target as Element | null)?.closest?.('#jump-updates');
+		};
+		const leave = (e: DragEvent) => {
+			if (!hasFiles(e)) return;
+			depth = Math.max(0, depth - 1);
+			if (!depth) pageDragging = false;
+		};
+		const over = (e: DragEvent) => {
+			if (!hasFiles(e)) return;
+			e.preventDefault();
+			if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+		};
+		const drop = (e: DragEvent) => {
+			if (!hasFiles(e) || e.defaultPrevented) return;
+			e.preventDefault();
+			uploadFiles(e.dataTransfer?.files ?? []);
+		};
+		window.addEventListener('dragenter', enter);
+		window.addEventListener('dragleave', leave);
+		window.addEventListener('dragover', over);
+		window.addEventListener('drop', reset, true);
+		window.addEventListener('drop', drop);
+		return () => {
+			window.removeEventListener('dragenter', enter);
+			window.removeEventListener('dragleave', leave);
+			window.removeEventListener('dragover', over);
+			window.removeEventListener('drop', reset, true);
+			window.removeEventListener('drop', drop);
+			pageDragging = false;
+		};
+	});
 	function onPaste(e: ClipboardEvent) {
 		if (!canEdit || !e.clipboardData) return;
 		const files = [...e.clipboardData.items]
@@ -582,6 +630,11 @@
 		aria-label="Task details"
 		onpaste={onPaste}
 	>
+		{#if pageDragging && !dragOverUpdates}
+			<div class="file-drop" aria-hidden="true" transition:fade={{ duration: 100 }}>
+				<span class="file-drop-label"><Icon name="upload" size={16} /> Drop to attach to this task</span>
+			</div>
+		{/if}
 		<header class="panel-head project-surface">
 			<div class="status">
 				<button
@@ -1197,6 +1250,31 @@
 		box-shadow: var(--shadow-xl);
 		display: flex;
 		flex-direction: column;
+	}
+	.file-drop {
+		position: absolute;
+		inset: 6px;
+		z-index: 20;
+		pointer-events: none;
+		border: 2px dashed var(--accent);
+		border-radius: var(--radius-lg);
+		background: color-mix(in srgb, var(--accent) 6%, transparent);
+		display: flex;
+		align-items: flex-end;
+		justify-content: center;
+		padding-bottom: var(--space-6);
+	}
+	.file-drop-label {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-2) var(--space-4);
+		border-radius: 999px;
+		background: var(--accent);
+		color: var(--accent-contrast, #fff);
+		font-size: var(--text-sm);
+		font-weight: 600;
+		box-shadow: var(--shadow-lg);
 	}
 	.panel:focus {
 		/* It's only ever focused programmatically, as a Tab anchor — never by the

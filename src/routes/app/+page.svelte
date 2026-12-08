@@ -503,7 +503,7 @@
 										<div class="card-head">
 											<span class="c-icon project-tile"><ProjectIcon icon={p.icon} iconUrl={p.iconUrl} /></span>
 											<span class="c-name truncate">{p.name}</span>
-											{#if total > 0 && s.open === 0}
+											{#if total > 0 && s.open === s.onHold}
 												<span class="c-done" title="All tasks done">
 													<Icon name="check-circle" size={16} />
 												</span>

@@ -93,9 +93,30 @@
 		e.stopPropagation();
 		addFiles(files);
 	}
-	function onDrop(e: DragEvent) {
+	// Files dropped anywhere in the Updates section go to the composer, not the task's
+	// attachments, so the section stops these events before the panel's page-wide handler.
+	let dragDepth = 0;
+	const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+	function onDragEnter(e: DragEvent) {
+		if (!canEdit || !hasFiles(e)) return;
+		dragDepth++;
+		dragging = true;
+	}
+	function onDragLeave(e: DragEvent) {
+		if (!canEdit || !hasFiles(e)) return;
+		dragDepth = Math.max(0, dragDepth - 1);
+		if (!dragDepth) dragging = false;
+	}
+	function onDragOver(e: DragEvent) {
+		if (!canEdit || !hasFiles(e)) return;
 		e.preventDefault();
 		e.stopPropagation();
+	}
+	function onDrop(e: DragEvent) {
+		if (!canEdit || !hasFiles(e)) return;
+		e.preventDefault();
+		e.stopPropagation();
+		dragDepth = 0;
 		dragging = false;
 		if (e.dataTransfer?.files.length) addFiles(e.dataTransfer.files);
 	}
@@ -182,7 +203,16 @@
 	};
 </script>
 
-<div class="section" id="jump-updates">
+<div
+	class="section"
+	id="jump-updates"
+	role="group"
+	aria-label="Updates"
+	ondragenter={onDragEnter}
+	ondragleave={onDragLeave}
+	ondragover={onDragOver}
+	ondrop={onDrop}
+>
 	<div class="head">
 		<span class="section-label"><Icon name="message-square" size={14} /> Updates</span>
 		{#if updates?.length}<span class="count">{updates.length}</span>{/if}
@@ -276,13 +306,6 @@
 			class:dragging
 			role="group"
 			aria-label="Post an update"
-			ondragover={(e) => {
-				e.preventDefault();
-				e.stopPropagation();
-				dragging = true;
-			}}
-			ondragleave={() => (dragging = false)}
-			ondrop={onDrop}
 		>
 			<textarea
 				class="input"

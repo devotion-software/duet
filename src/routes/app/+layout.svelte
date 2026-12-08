@@ -542,7 +542,8 @@
 			{/if}
 			{#if openCount > 0}
 				<span class="p-count">{openCount}</span>
-			{:else if p.totalCount > 0 && counts.open === 0}
+			{:else if p.totalCount > 0}
+				<!-- Nothing left to do: anything still open is on hold or waiting. -->
 				<span class="p-done" title="All tasks done"><Icon name="check" size={13} strokeWidth={3} /></span>
 			{/if}
 		</a>
