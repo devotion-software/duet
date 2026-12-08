@@ -181,7 +181,14 @@ export const duet = {
 		const form = new FormData();
 		form.append('body', body);
 		for (const f of files) form.append('file', new Blob([f.bytes], { type: f.mime }), f.name);
-		const res = await fetch(`${BASE_URL}${path}`, { method: 'POST', headers: { 'x-api-key': API_KEY! }, body: form });
+		// SvelteKit rejects form-encoded POSTs whose Origin doesn't match the site
+		// (CSRF protection), and a server-side fetch sends no Origin at all, so
+		// present ourselves as same-origin. The API key is what actually authorises it.
+		const res = await fetch(`${BASE_URL}${path}`, {
+			method: 'POST',
+			headers: { 'x-api-key': API_KEY!, origin: new URL(BASE_URL).origin },
+			body: form
+		});
 		if (!res.ok) {
 			const text = await res.text().catch(() => '');
 			throw new DuetApiError(res.status, `POST ${path} → ${res.status}: ${text || res.statusText}`);
