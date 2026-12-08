@@ -337,8 +337,8 @@ export const attachments = mysqlTable(
 	(t) => [index('attachments_todo_idx').on(t.todoId), index('attachments_update_idx').on(t.updateId)]
 );
 
-// A task that can't start until other tasks in the same project are closed (done or
-// not doing). While any dependency is still open the task sits in its own "Waiting"
+// A task that can't start until other tasks, in this project or another, are closed
+// (done or not doing). While any dependency is still open the task sits in its own "Waiting"
 // section of the list rather than among the open tasks.
 export const todoDependencies = mysqlTable(
 	'todo_dependencies',

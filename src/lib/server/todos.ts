@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/mysql-core';
 import { db } from './db';
 import {
@@ -21,6 +21,7 @@ import { user } from './db/auth.schema';
 import { newId } from './ids';
 import { tracked, recordEvents, recordCreated } from './history';
 import type { ImportItem, ImportRef } from '#lib/parseImport';
+import { taskStatus, type ExternalDependency } from '#lib/types';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Conn = typeof db | Tx;
@@ -264,6 +265,7 @@ export interface TodoItem {
 	attachments: AttachmentRef[];
 	links: TodoLink[];
 	dependsOnIds: string[];
+	externalDependencies: ExternalDependency[];
 	updateCount: number;
 }
 
@@ -379,13 +381,29 @@ export async function listTodos(projectId: string): Promise<TodoItem[]> {
 		linksByTodo.set(l.todoId, list);
 	}
 
-	// Only live dependencies count; a deleted one no longer holds anything up.
+	// Only live dependencies count; a deleted one no longer holds anything up. One in
+	// another project comes with its title, status and project, since the client only
+	// holds this project's tasks.
 	const dependsOn = alias(todos, 'depends_on');
+	const dependsOnProject = alias(projects, 'depends_on_project');
 	const depRows = await db
-		.select({ todoId: todoDependencies.todoId, dependsOnId: todoDependencies.dependsOnId })
+		.select({
+			todoId: todoDependencies.todoId,
+			dependsOnId: todoDependencies.dependsOnId,
+			title: dependsOn.title,
+			completed: dependsOn.completed,
+			notDoing: dependsOn.notDoing,
+			startedAt: dependsOn.startedAt,
+			testingAt: dependsOn.testingAt,
+			onHoldAt: dependsOn.onHoldAt,
+			projectId: dependsOnProject.id,
+			projectSlug: dependsOnProject.slug,
+			projectName: dependsOnProject.name
+		})
 		.from(todoDependencies)
 		.innerJoin(todos, eq(todos.id, todoDependencies.todoId))
 		.innerJoin(dependsOn, eq(dependsOn.id, todoDependencies.dependsOnId))
+		.innerJoin(dependsOnProject, eq(dependsOnProject.id, dependsOn.projectId))
 		.where(and(liveIn(projectId), isNull(dependsOn.deletedAt)));
 	const updateRows = await db
 		.select({ todoId: todoUpdates.todoId, n: sql<number>`count(*)`.mapWith(Number) })
@@ -396,7 +414,23 @@ export async function listTodos(projectId: string): Promise<TodoItem[]> {
 	const updateCounts = new Map(updateRows.map((r) => [r.todoId, r.n]));
 
 	const depsByTodo = new Map<string, string[]>();
-	for (const d of depRows) depsByTodo.set(d.todoId, [...(depsByTodo.get(d.todoId) ?? []), d.dependsOnId]);
+	const externalDepsByTodo = new Map<string, ExternalDependency[]>();
+	for (const d of depRows) {
+		depsByTodo.set(d.todoId, [...(depsByTodo.get(d.todoId) ?? []), d.dependsOnId]);
+		if (d.projectId === projectId) continue;
+		externalDepsByTodo.set(d.todoId, [
+			...(externalDepsByTodo.get(d.todoId) ?? []),
+			{
+				id: d.dependsOnId,
+				title: d.title,
+				completed: d.completed,
+				status: taskStatus(d),
+				projectId: d.projectId,
+				projectSlug: d.projectSlug,
+				projectName: d.projectName
+			}
+		]);
+	}
 
 	return rows.map((r) => ({
 		id: r.todo.id,
@@ -425,6 +459,7 @@ export async function listTodos(projectId: string): Promise<TodoItem[]> {
 		attachments: attByTodo.get(r.todo.id) ?? [],
 		links: linksByTodo.get(r.todo.id) ?? [],
 		dependsOnIds: depsByTodo.get(r.todo.id) ?? [],
+		externalDependencies: externalDepsByTodo.get(r.todo.id) ?? [],
 		updateCount: updateCounts.get(r.todo.id) ?? 0
 	}));
 }
@@ -493,34 +528,68 @@ async function setOnHold(conn: Conn, projectId: string, ids: string[], onHold: b
 export class DependencyError extends Error {}
 
 /**
- * Check the tasks `todoId` should depend on: each must be a live task in the same
- * project, not the task itself, and not (transitively) depend on it already.
+ * Check the tasks `todoId` (in `projectId`) should depend on. Each one newly added must
+ * be a live task in this project or in another project `userId` belongs to; ones it
+ * already waits on are kept even if this user can't open their project. None may be
+ * the task itself or (transitively, across projects) depend on it already.
  * Returns the de-duplicated ids or throws a DependencyError.
  */
-export async function validateDependencies(projectId: string, todoId: string, ids: unknown): Promise<string[]> {
+export async function validateDependencies(
+	projectId: string,
+	todoId: string,
+	ids: unknown,
+	userId: string
+): Promise<string[]> {
 	if (!Array.isArray(ids)) throw new DependencyError('dependsOnIds must be a list of task ids');
 	const wanted = [...new Set(ids.filter((x): x is string => typeof x === 'string' && !!x))];
 	if (!wanted.length) return [];
 	if (wanted.includes(todoId)) throw new DependencyError("A task can't depend on itself");
-	const tree = await loadTree(db, projectId);
-	if (wanted.some((id) => !tree.has(id))) throw new DependencyError('Dependency not found in this project');
 
-	// Walk what each new dependency already depends on; reaching todoId would be a cycle.
-	const edges = await db
-		.select({ todoId: todoDependencies.todoId, dependsOnId: todoDependencies.dependsOnId })
-		.from(todoDependencies)
-		.innerJoin(todos, eq(todos.id, todoDependencies.todoId))
-		.where(liveIn(projectId));
-	const next = new Map<string, string[]>();
-	for (const e of edges) next.set(e.todoId, [...(next.get(e.todoId) ?? []), e.dependsOnId]);
+	const current = new Set(
+		(
+			await db
+				.select({ id: todoDependencies.dependsOnId })
+				.from(todoDependencies)
+				.where(eq(todoDependencies.todoId, todoId))
+		).map((r) => r.id)
+	);
+	const added = wanted.filter((id) => !current.has(id));
+	if (added.length) {
+		const found = new Map(
+			(
+				await db
+					.select({ id: todos.id, projectId: todos.projectId })
+					.from(todos)
+					.where(and(inArray(todos.id, added), isNull(todos.deletedAt)))
+			).map((r) => [r.id, r.projectId])
+		);
+		if (added.some((id) => !found.has(id))) throw new DependencyError('Dependency not found');
+		const others = [...new Set(found.values())].filter((p) => p !== projectId);
+		if (others.length) {
+			const memberOf = new Set(
+				(
+					await db
+						.select({ projectId: projectMembers.projectId })
+						.from(projectMembers)
+						.where(and(eq(projectMembers.userId, userId), inArray(projectMembers.projectId, others)))
+				).map((r) => r.projectId)
+			);
+			if (others.some((p) => !memberOf.has(p))) throw new DependencyError('Dependency not found');
+		}
+	}
+
+	// Walk what each dependency already depends on, in any project; reaching todoId would be a cycle.
 	const seen = new Set<string>();
-	const stack = [...wanted];
-	while (stack.length) {
-		const id = stack.pop()!;
-		if (id === todoId) throw new DependencyError('That would make the tasks wait on each other');
-		if (seen.has(id)) continue;
-		seen.add(id);
-		stack.push(...(next.get(id) ?? []));
+	let frontier = wanted;
+	while (frontier.length) {
+		if (frontier.includes(todoId)) throw new DependencyError('That would make the tasks wait on each other');
+		for (const id of frontier) seen.add(id);
+		const edges = await db
+			.select({ id: todoDependencies.dependsOnId })
+			.from(todoDependencies)
+			.innerJoin(todos, eq(todos.id, todoDependencies.todoId))
+			.where(and(inArray(todoDependencies.todoId, frontier), isNull(todos.deletedAt)));
+		frontier = [...new Set(edges.map((e) => e.id))].filter((id) => !seen.has(id));
 	}
 	return wanted;
 }
@@ -717,8 +786,8 @@ export class MoveError extends Error {}
  * the target's list in their current order (a subtask becomes top-level there; one
  * whose ancestor is also being moved just goes along with it). Categories and tags
  * are matched by name in the target, created if missing; an assignee who isn't a
- * member there is cleared. Dependencies that would cross projects are dropped;
- * links, attachments and history go with the tasks. Returns the moved ids (roots
+ * member there is cleared. Dependencies, links, attachments and history go with the
+ * tasks (a dependency can cross projects). Returns the moved ids (roots
  * first), or null if none of them is a live task in `fromProjectId`.
  */
 export async function moveTodosToProject(
@@ -774,16 +843,6 @@ export async function moveTodosToProject(
 					.where(eq(projectMembers.projectId, toProjectId))
 			).map((r) => r.userId)
 		);
-
-		// Dependencies only make sense within a project.
-		await tx
-			.delete(todoDependencies)
-			.where(
-				or(
-					and(inArray(todoDependencies.todoId, ids), notInArray(todoDependencies.dependsOnId, ids)),
-					and(inArray(todoDependencies.dependsOnId, ids), notInArray(todoDependencies.todoId, ids))
-				)
-			);
 
 		// Keep the roots' relative order: the one highest in the list now stays highest.
 		const order = await tx

@@ -59,8 +59,16 @@ export interface Todo {
 	category: { id: string; name: string } | null;
 	tags: { id: string; name: string }[];
 	attachments?: Attachment[];
-	/** Tasks in the same project this one waits on. */
+	/** Tasks this one waits on, in this project or another. */
 	dependsOnIds?: string[];
+	/** The entries of `dependsOnIds` in other projects. */
+	externalDependencies?: {
+		id: string;
+		title: string;
+		status: string;
+		projectId: string;
+		projectName: string;
+	}[];
 	updateCount?: number;
 }
 

@@ -33,7 +33,8 @@
 		type Member,
 		type Attachment,
 		type MoveTarget,
-		type TodoRef
+		type TodoRef,
+		type TaskStatus
 	} from '#lib/types';
 	import type { NewTodoInput } from '#lib/stores/todos.svelte';
 
@@ -140,17 +141,84 @@
 	const toTest = $derived(isToTest(todo));
 	const onHold = $derived(isOnHold(todo));
 
-	// ── Dependencies: tasks this one waits on ──
+	let taskOptions = $state<TodoRef[] | null>(null);
+	let loadingTaskOptions = $state(false);
+	// Completed/not-doing tasks are rarely what you want to link to, so they're
+	// hidden by default — but still reachable via the checkbox below the picker.
+	let includeCompletedInPicker = $state(false);
+	async function loadTaskOptions() {
+		if (taskOptions || loadingTaskOptions) return;
+		loadingTaskOptions = true;
+		try {
+			const res = await fetch('/api/search/todos');
+			const { todos: list } = await res.json();
+			taskOptions = list as TodoRef[];
+		} finally {
+			loadingTaskOptions = false;
+		}
+	}
+
+	// ── Dependencies: tasks this one waits on, in this project or another ──
+	interface Dependency {
+		id: string;
+		title: string;
+		completed: boolean;
+		status: TaskStatus;
+		/** Set when the task is in another project. */
+		project: { slug: string; name: string } | null;
+	}
 	const tasksById = $derived(new Map(projectTasks.map((t) => [t.id, t])));
 	const dependencies = $derived(
-		todo.dependsOnIds.map((id) => tasksById.get(id)).filter((t): t is Todo => !!t)
+		todo.dependsOnIds.flatMap((id): Dependency[] => {
+			const t = tasksById.get(id);
+			if (t) return [{ id, title: t.title, completed: t.completed, status: taskStatus(t), project: null }];
+			const e = todo.externalDependencies.find((d) => d.id === id);
+			return e
+				? [{ ...e, project: { slug: e.projectSlug, name: e.projectName } }]
+				: [];
+		})
 	);
 	const waitingOn = $derived(dependencies.filter((d) => !d.completed).length);
-	// Open tasks it could wait on: not itself, not already chosen. The server rejects cycles.
+	// Tasks in this project that already wait on this one, directly or through others:
+	// waiting on any of them would make the tasks wait on each other. (The server also
+	// catches loops that run through other projects.)
+	const dependents = $derived.by(() => {
+		const waitedOnBy = new Map<string, string[]>();
+		for (const t of projectTasks)
+			for (const d of t.dependsOnIds) waitedOnBy.set(d, [...(waitedOnBy.get(d) ?? []), t.id]);
+		const found = new Set<string>();
+		const stack = [todo.id];
+		while (stack.length)
+			for (const id of waitedOnBy.get(stack.pop()!) ?? [])
+				if (!found.has(id)) {
+					found.add(id);
+					stack.push(id);
+				}
+		return found;
+	});
+	const shortTitle = (title: string) => (title.length > 70 ? `${title.slice(0, 69)}…` : title);
+	// Open tasks it could wait on: not itself, not already chosen, not one that waits on it.
+	// This project's come first; other projects' load with the picker, as for task links.
 	const dependencyOptions = $derived(
-		projectTasks
-			.filter((t) => t.id !== todo.id && !t.completed && !todo.dependsOnIds.includes(t.id))
-			.map((t) => ({ value: t.id, label: t.title.length > 70 ? `${t.title.slice(0, 69)}…` : t.title }))
+		[
+			...projectTasks.map((t) => ({ ...t, projectName: '' })),
+			...(taskOptions ?? []).filter((t) => t.projectId !== todo.projectId)
+		]
+			.filter(
+				(t) =>
+					t.id !== todo.id && !t.completed && !todo.dependsOnIds.includes(t.id) && !dependents.has(t.id)
+			)
+			.sort((a, b) => {
+				const aMine = a.projectId === todo.projectId;
+				const bMine = b.projectId === todo.projectId;
+				if (aMine !== bMine) return aMine ? -1 : 1;
+				return aMine ? 0 : a.projectName.localeCompare(b.projectName) || a.projectId.localeCompare(b.projectId);
+			})
+			.map((t) => ({
+				value: t.id,
+				label: shortTitle(t.title),
+				group: t.projectId === todo.projectId ? 'This project' : t.projectName
+			}))
 	);
 	function addDependency(id: string | null) {
 		if (id) onUpdate({ dependsOnIds: [...todo.dependsOnIds, id] });
@@ -481,22 +549,6 @@
 		await onUpdateLink(id, url, editLinkTitle.trim() || null);
 	}
 
-	let taskOptions = $state<TodoRef[] | null>(null);
-	let loadingTaskOptions = $state(false);
-	// Completed/not-doing tasks are rarely what you want to link to, so they're
-	// hidden by default — but still reachable via the checkbox below the picker.
-	let includeCompletedInPicker = $state(false);
-	async function loadTaskOptions() {
-		if (taskOptions || loadingTaskOptions) return;
-		loadingTaskOptions = true;
-		try {
-			const res = await fetch('/api/search/todos');
-			const { todos: list } = await res.json();
-			taskOptions = list as TodoRef[];
-		} finally {
-			loadingTaskOptions = false;
-		}
-	}
 	const linkedTaskIds = $derived(
 		new Set(todo.links.filter((l) => l.linkedTodo).map((l) => l.linkedTodo!.id))
 	);
@@ -856,11 +908,18 @@
 							{#each dependencies as dep (dep.id)}
 								<li class="sub" class:done={dep.completed}>
 									<span class="dep-status" class:closed={dep.completed}>
-										{TASK_STATUS_META[taskStatus(dep)].label}
+										{TASK_STATUS_META[dep.status].label}
 									</span>
-									<button class="sub-title" onclick={() => onOpenTask(dep.id)}
-										><TitleText text={dep.title} /></button
-									>
+									{#if dep.project}
+										<a class="sub-title" href="/app/{dep.project.slug}?task={dep.id}"
+											><TitleText text={dep.title} /></a
+										>
+										<span class="link-project">{dep.project.name}</span>
+									{:else}
+										<button class="sub-title" onclick={() => onOpenTask(dep.id)}
+											><TitleText text={dep.title} /></button
+										>
+									{/if}
 									{#if canEdit}
 										<button
 											class="link-del"
@@ -875,13 +934,13 @@
 						</ul>
 					{/if}
 					{#if canEdit}
-						<div class="link-task-picker">
+						<div class="link-task-picker" onfocusin={loadTaskOptions}>
 							<Select
 								size="sm"
 								variant="ghost"
 								value={null}
 								momentary
-								placeholder="+ Add a task this waits on"
+								placeholder={loadingTaskOptions ? 'Loading tasks…' : '+ Add a task this waits on'}
 								aria-label="Add a task this waits on"
 								options={dependencyOptions}
 								onvalue={addDependency}
@@ -1335,6 +1394,12 @@
 		color: var(--text);
 		padding: var(--space-1) 0;
 		overflow-wrap: anywhere;
+	}
+	a.sub-title {
+		text-decoration: none;
+	}
+	a.sub-title:hover {
+		text-decoration: underline;
 	}
 	.sub.done .sub-title {
 		color: var(--text-subtle);

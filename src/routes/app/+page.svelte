@@ -333,9 +333,14 @@
 		projects.reduce(
 			(t, p) => {
 				const s = data.stats[p.id];
-				return { open: t.open + s.open, done: t.done + s.done, toTest: t.toTest + s.toTest };
+				return {
+					open: t.open + s.open,
+					done: t.done + s.done,
+					toTest: t.toTest + s.toTest,
+					onHold: t.onHold + s.onHold
+				};
 			},
-			{ open: 0, done: 0, toTest: 0 }
+			{ open: 0, done: 0, toTest: 0, onHold: 0 }
 		)
 	);
 
@@ -372,8 +377,9 @@
 		<header class="home-head">
 			<h1>{greeting}{firstName ? `, ${firstName}` : ''}</h1>
 			<p class="summary">
-				{plural(totals.open - totals.toTest, 'open task')} across {plural(projects.length, 'project')}
+				{plural(totals.open - totals.toTest - totals.onHold, 'open task')} across {plural(projects.length, 'project')}
 				{#if totals.toTest}· {plural(totals.toTest, 'task')} to test{/if}
+				{#if totals.onHold}· {totals.onHold} on hold{/if}
 				· {totals.done} done
 				{#if data.urgent.length}· <span class="urgent-text">{data.urgent.length} urgent</span>{/if}
 			</p>
@@ -470,6 +476,8 @@
 								{#each g.projects as p (p.id)}
 									{@const s = data.stats[p.id]}
 									{@const total = s.open + s.done}
+									<!-- On-hold tasks are parked, so they don't count towards progress. -->
+									{@const progressTotal = total - s.onHold}
 									{@const picked = selectedIds.has(p.id)}
 									<a
 										class="card {dropClass(p.id)}"
@@ -507,9 +515,12 @@
 										{/if}
 										<div class="c-foot">
 											<div class="stats">
-												<span class="stat"><strong>{s.open - s.toTest}</strong> to do</span>
+												<span class="stat"><strong>{s.open - s.toTest - s.onHold}</strong> to do</span>
 												{#if s.toTest}
 													<span class="stat"><strong>{s.toTest}</strong> to test</span>
+												{/if}
+												{#if s.onHold}
+													<span class="stat"><strong>{s.onHold}</strong> on hold</span>
 												{/if}
 												<span class="stat"><strong>{s.done}</strong> done</span>
 												{#if s.urgent}
@@ -521,10 +532,10 @@
 												role="progressbar"
 												aria-label="{p.name} progress"
 												aria-valuemin={0}
-												aria-valuemax={total}
+												aria-valuemax={progressTotal}
 												aria-valuenow={s.done}
 											>
-												<span style="width: {total ? (s.done / total) * 100 : 0}%"></span>
+												<span style="width: {progressTotal ? (s.done / progressTotal) * 100 : 0}%"></span>
 											</div>
 										</div>
 									</a>

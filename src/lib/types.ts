@@ -122,6 +122,11 @@ export interface TodoLink {
 	} | null;
 }
 
+/** A task in another project that a task waits on. */
+export interface ExternalDependency extends TodoRef {
+	status: TaskStatus;
+}
+
 /** A project a task can be moved to; `group` is its sidebar folder, if any. */
 export interface MoveTarget {
 	id: string;
@@ -161,8 +166,10 @@ export interface Todo {
 	tags: Tag[];
 	attachments: Attachment[];
 	links: TodoLink[];
-	/** Tasks in the same project that must be closed before this one can start. */
+	/** Tasks (in this project or another) that must be closed before this one can start. */
 	dependsOnIds: string[];
+	/** The entries of `dependsOnIds` that live in another project, with what's needed to show them. */
+	externalDependencies: ExternalDependency[];
 	/** How many updates (progress comments) have been posted on the task. */
 	updateCount: number;
 }
@@ -231,6 +238,7 @@ export function hydrateTodo(raw: Record<string, unknown>): Todo {
 		createdAt: d(raw.createdAt) ?? new Date(),
 		updatedAt: d(raw.updatedAt) ?? new Date(),
 		dependsOnIds: (raw.dependsOnIds as string[] | undefined) ?? [],
+		externalDependencies: (raw.externalDependencies as ExternalDependency[] | undefined) ?? [],
 		updateCount: Number(raw.updateCount ?? 0),
 		links: ((raw.links as TodoLink[] | undefined) ?? []).map((l) => ({
 			...l,
@@ -252,16 +260,23 @@ export function isOnHold(t: Todo): boolean {
 }
 
 /**
- * The open tasks `t` is still waiting on: its dependencies that aren't closed yet.
- * `byId` holds the project's live tasks; a dependency missing from it (deleted) doesn't block.
+ * How many tasks `t` is still waiting on: its dependencies that aren't closed yet.
+ * `byId` holds the project's live tasks; ones in other projects come from the task itself.
+ * A dependency found in neither (deleted) doesn't block.
  */
-export function openDependencies(t: Todo, byId: Map<string, Todo>): Todo[] {
-	if (t.completed || !t.dependsOnIds.length) return [];
-	return t.dependsOnIds.map((id) => byId.get(id)).filter((d): d is Todo => !!d && !d.completed);
+export function openDependencyCount(t: Todo, byId: Map<string, Todo>): number {
+	if (t.completed || !t.dependsOnIds.length) return 0;
+	const external = new Map(t.externalDependencies.map((d) => [d.id, d]));
+	return t.dependsOnIds.filter((id) => {
+		const d = byId.get(id) ?? external.get(id);
+		return !!d && !d.completed;
+	}).length;
 }
 
 /** Where a task stands right now, derived from its fields. */
-export function taskStatus(t: Todo): TaskStatus {
+export function taskStatus(
+	t: Pick<Todo, 'completed' | 'notDoing' | 'onHoldAt' | 'testingAt' | 'startedAt'>
+): TaskStatus {
 	if (t.completed) return t.notDoing ? 'not_doing' : 'done';
 	if (t.onHoldAt) return 'on_hold';
 	if (t.testingAt) return 'to_test';

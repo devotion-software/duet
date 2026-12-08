@@ -38,6 +38,16 @@ function summarize(t: Todo) {
 		tags: t.tags.map((tag) => tag.name),
 		parentId: t.parentId,
 		dependsOn: t.dependsOnIds ?? [],
+		...(t.externalDependencies?.length
+			? {
+					dependsOnInOtherProjects: t.externalDependencies.map((d) => ({
+						id: d.id,
+						title: d.title,
+						status: d.status,
+						project: d.projectName
+					}))
+				}
+			: {}),
 		updateCount: t.updateCount ?? 0,
 		attachmentCount: t.attachments?.length ?? 0
 	};
@@ -322,8 +332,8 @@ server.registerTool(
 		description:
 			"Update a task's title, description, urgency, size, deadline, category, tags or dependencies. " +
 			'Use `tags` to replace the whole tag set, or `addTags`/`removeTags` to change it incrementally. ' +
-			'`dependsOn` replaces the tasks (same project) this one waits on; while any is still open, the task ' +
-			'is shown in a separate "Waiting" section.',
+			'`dependsOn` replaces the tasks this one waits on, from this project or any other you belong to; while ' +
+			'any is still open, the task is shown in a separate "Waiting" section. Tasks may not wait on each other in a loop.',
 		inputSchema: {
 			projectId: z.string(),
 			taskId: z.string(),
@@ -342,7 +352,7 @@ server.registerTool(
 			dependsOn: z
 				.array(z.string())
 				.optional()
-				.describe('Ids of tasks in the same project this one waits on (replaces the list). Pass [] to clear.')
+				.describe('Ids of tasks (any of your projects) this one waits on (replaces the list). Pass [] to clear.')
 		}
 	},
 	async ({ projectId, taskId, category, tags, addTags, removeTags, dependsOn, ...fields }) => {
@@ -443,7 +453,7 @@ server.registerTool(
 		description:
 			'Move a task, with all its subtasks, to another project you can edit. It lands at the top of that ' +
 			"project's list. Categories and tags are matched by name there (created if missing); an assignee who " +
-			"isn't a member of the target is cleared; dependencies on tasks left behind are dropped.",
+			"isn't a member of the target is cleared; its dependencies are kept.",
 		inputSchema: {
 			projectId: z.string().describe('The project the task is in now'),
 			taskId: z.string(),

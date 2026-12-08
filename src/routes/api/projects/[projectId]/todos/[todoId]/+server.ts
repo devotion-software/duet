@@ -52,7 +52,7 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 	let dependsOnIds: string[] = [];
 	if ('dependsOnIds' in body) {
 		try {
-			dependsOnIds = await validateDependencies(params.projectId, params.todoId, body.dependsOnIds);
+			dependsOnIds = await validateDependencies(params.projectId, params.todoId, body.dependsOnIds, userId);
 		} catch (e) {
 			if (e instanceof DependencyError) throw error(400, e.message);
 			throw e;

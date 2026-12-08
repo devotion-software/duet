@@ -23,7 +23,8 @@
 	import { onControl, shortcutAllowed } from '#lib/shortcuts';
 	import {
 		isInProgress,
-		openDependencies,
+		isOnHold,
+		openDependencyCount,
 		SIZE_META,
 		URGENCY_META,
 		type Size,
@@ -112,6 +113,7 @@
 	let showCompleted = $state(false);
 	let showNotDoing = $state(false);
 	let showWaiting = $state(false);
+	let showOnHold = $state(false);
 	// Deep-link support: /app/slug?task=<id> opens that task's detail.
 	let selectedId = $state<string | null>(page.url.searchParams.get('task'));
 	let focusTitleOnOpen = $state(false);
@@ -226,12 +228,14 @@
 	const shown = (list: Todo[]) => (matches ? list.filter((t) => matches.has(t.id)) : list);
 	const sorted = (list: Todo[]) => (isManualSort(view.sort) && !view.reverse ? list : [...list].sort(compare));
 	const childrenShown = (id: string) => sorted(shown(controller.childrenOf(id)));
-	// Open tasks still waiting on other open tasks sit in their own section, out of the way.
+	// Open tasks on hold, or still waiting on other open tasks, sit in their own sections,
+	// out of the way. On hold wins when a task is both.
 	const tasksById = $derived(new Map(controller.items.map((t) => [t.id, t])));
-	const waitingOn = (t: Todo) => openDependencies(t, tasksById).length;
-	const openOrWaiting = $derived(sorted(shown(controller.openRoots)));
-	const waitingTodos = $derived(openOrWaiting.filter((t) => waitingOn(t) > 0));
-	const openTodos = $derived(openOrWaiting.filter((t) => waitingOn(t) === 0));
+	const waitingOn = (t: Todo) => openDependencyCount(t, tasksById);
+	const openRoots = $derived(sorted(shown(controller.openRoots)));
+	const onHoldTodos = $derived(openRoots.filter(isOnHold));
+	const waitingTodos = $derived(openRoots.filter((t) => !isOnHold(t) && waitingOn(t) > 0));
+	const openTodos = $derived(openRoots.filter((t) => !isOnHold(t) && waitingOn(t) === 0));
 	// Completed tasks keep most-recently-done first unless a sort is chosen.
 	const doneTodos = $derived(isManualSort(view.sort) ? shown(controller.doneRoots) : sorted(shown(controller.doneRoots)));
 	const completedTodos = $derived(doneTodos.filter((t) => !t.notDoing));
@@ -445,6 +449,7 @@
 			visibleRows([
 				...openGroups.flatMap((g) => (isGroupCollapsed(g.key) ? [] : g.todos)),
 				...(showWaiting ? waitingTodos : []),
+				...(showOnHold ? onHoldTodos : []),
 				...(showCompleted ? completedTodos : []),
 				...(showNotDoing ? notDoingTodos : [])
 			])
@@ -1038,8 +1043,9 @@
 					<p class="desc" title={data.project.description}>{data.project.description}</p>
 				{/if}
 				<p class="counts">
-					{controller.open.length - controller.toTest.length} open
+					{controller.open.length - controller.toTest.length - controller.onHold.length} open
 					{#if controller.toTest.length > 0}· {controller.toTest.length} to test{/if}
+					{#if controller.onHold.length > 0}· {controller.onHold.length} on hold{/if}
 					· {controller.done.length}
 					done
 					{#if humanMemberCount > 1}· {humanMemberCount} members{/if}
@@ -1181,7 +1187,7 @@
 			</div>
 		{/if}
 
-		{#if openTodos.length === 0 && waitingTodos.length === 0 && doneTodos.length === 0}
+		{#if openTodos.length === 0 && waitingTodos.length === 0 && onHoldTodos.length === 0 && doneTodos.length === 0}
 			<div class="empty-state">
 				<span class="es-emoji"><ProjectIcon icon={data.project.icon} iconUrl={data.project.iconUrl} /></span>
 				<h2>{narrowed ? 'No matching tasks' : 'No tasks yet'}</h2>
@@ -1242,6 +1248,21 @@
 					{#if showWaiting}
 						<section class="list" transition:slide={{ duration: 180 }}>
 							{#each waitingTodos as todo (todo.id)}
+								<div animate:flip={{ duration: 200 }}>{@render node(todo, 0)}</div>
+							{/each}
+						</section>
+					{/if}
+				</div>
+			{/if}
+			{#if onHoldTodos.length}
+				<div class="done-section">
+					<button class="done-toggle" onclick={() => (showOnHold = !showOnHold)}>
+						<Icon name={showOnHold ? 'chevron-down' : 'chevron-right'} size={15} />
+						On hold <span class="done-count">{onHoldTodos.length}</span>
+					</button>
+					{#if showOnHold}
+						<section class="list" transition:slide={{ duration: 180 }}>
+							{#each onHoldTodos as todo (todo.id)}
 								<div animate:flip={{ duration: 200 }}>{@render node(todo, 0)}</div>
 							{/each}
 						</section>

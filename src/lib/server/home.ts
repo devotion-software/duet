@@ -11,6 +11,8 @@ export interface ProjectStats {
 	done: number;
 	/** Open tasks marked to test, included in `open` as well. */
 	toTest: number;
+	/** Open tasks on hold, included in `open` as well. */
+	onHold: number;
 	/** Open urgent tasks at any depth, matching the urgent list. */
 	urgent: number;
 }
@@ -67,6 +69,8 @@ export async function getHomeOverview(projects: ProjectSummary[]) {
 				doneRoots: sql<number>`sum(case when ${todos.completed} = true and ${todos.parentId} is null then 1 else 0 end)`,
 				toTest: sql<number>`sum(case when ${todos.completed} = false and ${todos.testingAt} is not null then 1 else 0 end)`,
 				toTestRoots: sql<number>`sum(case when ${todos.completed} = false and ${todos.testingAt} is not null and ${todos.parentId} is null then 1 else 0 end)`,
+				onHold: sql<number>`sum(case when ${todos.completed} = false and ${todos.onHoldAt} is not null then 1 else 0 end)`,
+				onHoldRoots: sql<number>`sum(case when ${todos.completed} = false and ${todos.onHoldAt} is not null and ${todos.parentId} is null then 1 else 0 end)`,
 				urgent: sql<number>`sum(case when ${todos.completed} = false and ${todos.urgency} = 'urgent' then 1 else 0 end)`
 			})
 			.from(todos)
@@ -83,6 +87,7 @@ export async function getHomeOverview(projects: ProjectSummary[]) {
 			open: Number((p.countSubtasks ? c?.open : c?.openRoots) ?? 0),
 			done: Number((p.countSubtasks ? c?.done : c?.doneRoots) ?? 0),
 			toTest: Number((p.countSubtasks ? c?.toTest : c?.toTestRoots) ?? 0),
+			onHold: Number((p.countSubtasks ? c?.onHold : c?.onHoldRoots) ?? 0),
 			urgent: Number(c?.urgent ?? 0)
 		};
 	}
