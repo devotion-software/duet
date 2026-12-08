@@ -4,9 +4,25 @@ import { z } from 'zod';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, extname, join, resolve } from 'node:path';
-import { duet, statusOf, DuetApiError, type Todo, type Label } from './client.js';
+import { duet, statusOf, DuetApiError, type Todo, type Label, type TaskUpdate, type Attachment } from './client.js';
 
 const server = new McpServer({ name: 'duet', version: '0.3.0' });
+
+function attachmentSummary(a: Attachment) {
+	return { id: a.id, name: a.name, mime: a.mime, size: a.size };
+}
+
+function updateSummary(u: TaskUpdate) {
+	return {
+		id: u.id,
+		author: u.author ? u.author.name || u.author.email : null,
+		byAi: u.source === 'ai',
+		createdAt: u.createdAt,
+		edited: u.updatedAt !== u.createdAt,
+		body: u.body,
+		attachments: u.attachments.map(attachmentSummary)
+	};
+}
 
 function summarize(t: Todo) {
 	return {
@@ -148,7 +164,10 @@ server.registerTool(
 	'get_task',
 	{
 		title: 'Get a single task',
-		description: 'Get full details for one task.',
+		description:
+			'Get full details for one task, including its attachments and its updates: comments people (or agents) ' +
+			'have posted on it, oldest first, often feedback on work done so far. Read the updates before working on ' +
+			'a task. Fetch any attachment, on the task or on an update, with get_attachment.',
 		inputSchema: {
 			projectId: z.string(),
 			taskId: z.string()
@@ -156,11 +175,15 @@ server.registerTool(
 	},
 	async ({ projectId, taskId }) => {
 		try {
-			const task = await duet.getTask(projectId, taskId);
+			const [task, updates] = await Promise.all([
+				duet.getTask(projectId, taskId),
+				duet.listUpdates(projectId, taskId)
+			]);
 			const { attachmentCount: _, ...rest } = summarize(task);
 			return text({
 				...rest,
-				attachments: (task.attachments ?? []).map((a) => ({ id: a.id, name: a.name, mime: a.mime, size: a.size }))
+				attachments: (task.attachments ?? []).map(attachmentSummary),
+				updates: updates.map(updateSummary)
 			});
 		} catch (e) {
 			return toolError(e);
@@ -173,7 +196,7 @@ server.registerTool(
 	{
 		title: 'Get a task attachment',
 		description:
-			"Fetch one of a task's attachments (ids come from get_task). PNG, JPEG, GIF and WebP images (up to 5MB) are returned as images you can see; plain text, CSV and Markdown as text. Any other file (PDF, Office documents, video, zip, ...) is saved to a local folder and its path returned, so you can open it with your own file tools.",
+			"Fetch one of a task's attachments, or a file attached to one of its updates (ids come from get_task). PNG, JPEG, GIF and WebP images (up to 5MB) are returned as images you can see; plain text, CSV and Markdown as text. Any other file (PDF, Office documents, video, zip, ...) is saved to a local folder and its path returned, so you can open it with your own file tools.",
 		inputSchema: {
 			projectId: z.string(),
 			attachmentId: z.string(),
@@ -206,7 +229,7 @@ server.registerTool(
 	{
 		title: "Download all of a task's attachments",
 		description:
-			"Save every attachment on a task, of any file type, to a local folder and return each file's path. Open them with your own file tools.",
+			"Save every attachment on a task, and every file attached to its updates, of any file type, to a local folder and return each file's path. Open them with your own file tools.",
 		inputSchema: {
 			projectId: z.string(),
 			taskId: z.string(),
@@ -215,15 +238,22 @@ server.registerTool(
 	},
 	async ({ projectId, taskId, directory }) => {
 		try {
-			const task = await duet.getTask(projectId, taskId);
+			const [task, updates] = await Promise.all([
+				duet.getTask(projectId, taskId),
+				duet.listUpdates(projectId, taskId)
+			]);
 			const dir = directory ?? defaultAttachmentDir(projectId, taskId);
+			const wanted = [
+				...(task.attachments ?? []).map((a) => ({ a, updateId: undefined as string | undefined })),
+				...updates.flatMap((u) => u.attachments.map((a) => ({ a, updateId: u.id })))
+			];
 			const files = [];
-			for (const a of task.attachments ?? []) {
+			for (const { a, updateId } of wanted) {
 				try {
 					const file = await duet.getAttachmentFile(projectId, a.id);
-					files.push({ attachmentId: a.id, name: a.name ?? file.name, mime: file.mime, size: file.bytes.length, savedTo: await saveAttachment({ ...file, name: a.name ?? file.name }, dir) });
+					files.push({ attachmentId: a.id, updateId, name: a.name ?? file.name, mime: file.mime, size: file.bytes.length, savedTo: await saveAttachment({ ...file, name: a.name ?? file.name }, dir) });
 				} catch (e) {
-					files.push({ attachmentId: a.id, name: a.name, error: e instanceof Error ? e.message : String(e) });
+					files.push({ attachmentId: a.id, updateId, name: a.name, error: e instanceof Error ? e.message : String(e) });
 				}
 			}
 			return text({ taskId, directory: dir, files });
@@ -367,14 +397,7 @@ server.registerTool(
 		try {
 			const updates = await duet.listUpdates(projectId, taskId);
 			return text(
-				updates.map((u) => ({
-					id: u.id,
-					author: u.author ? u.author.name || u.author.email : null,
-					byAi: u.source === 'ai',
-					createdAt: u.createdAt,
-					body: u.body,
-					attachments: u.attachments.map((a) => ({ id: a.id, name: a.name, mime: a.mime, size: a.size }))
-				}))
+				updates.map(updateSummary)
 			);
 		} catch (e) {
 			return toolError(e);
