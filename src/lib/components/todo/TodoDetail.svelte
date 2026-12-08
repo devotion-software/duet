@@ -622,6 +622,12 @@
 
 <div class="panel-overlay" style="--accent: {accent}" transition:fade={{ duration: 150 }}>
 	<button class="panel-scrim" aria-label="Close" onclick={onClose}></button>
+	{#if pageDragging && !dragOverUpdates}
+		<!-- Files can be dropped anywhere on the page, so the hint covers all of it. -->
+		<div class="file-drop" aria-hidden="true" transition:fade={{ duration: 100 }}>
+			<span class="file-drop-label"><Icon name="upload" size={16} /> Drop to attach to this task</span>
+		</div>
+	{/if}
 	<aside
 		class="panel"
 		bind:this={panelEl}
@@ -630,11 +636,6 @@
 		aria-label="Task details"
 		onpaste={onPaste}
 	>
-		{#if pageDragging && !dragOverUpdates}
-			<div class="file-drop" aria-hidden="true" transition:fade={{ duration: 100 }}>
-				<span class="file-drop-label"><Icon name="upload" size={16} /> Drop to attach to this task</span>
-			</div>
-		{/if}
 		<header class="panel-head project-surface">
 			<div class="status">
 				<button
@@ -1253,8 +1254,8 @@
 	}
 	.file-drop {
 		position: absolute;
-		inset: 6px;
-		z-index: 20;
+		inset: 8px;
+		z-index: 2;
 		pointer-events: none;
 		border: 2px dashed var(--accent);
 		border-radius: var(--radius-lg);
