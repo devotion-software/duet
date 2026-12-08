@@ -88,10 +88,11 @@
 
 	// Keep the sidebar's count in step with ticks and SSE updates. Left set after
 	// unmount so navigating away doesn't fall back to the stale server-loaded count.
+	// Tasks on hold are parked, so the sidebar leaves them out.
 	$effect(() => {
 		const id = data.project.id;
 		const open = data.project.countSubtasks ? controller.open : controller.openRoots;
-		liveCounts[id] = open.length;
+		liveCounts[id] = { open: open.length, active: open.filter((t) => !isOnHold(t)).length };
 	});
 
 	// Live updates via SSE, re-subscribing per project.
@@ -537,12 +538,15 @@
 	/** Move tasks to another project, bumping its sidebar count right away (this page's own follows its list). */
 	async function moveTasks(ids: string[], target: MoveTarget): Promise<boolean> {
 		const project = data.projects.find((p) => p.id === target.id);
-		const before = liveCounts[target.id] ?? project?.openCount ?? 0;
+		const before = liveCounts[target.id] ?? { open: project?.openCount ?? 0, active: project?.activeCount ?? 0 };
 		const roots = new Set(ids);
 		const moved = [...controller.withDescendants(ids)]
 			.map((tid) => controller.items.find((t) => t.id === tid))
 			.filter((t): t is Todo => !!t && !t.completed && (!!project?.countSubtasks || roots.has(t.id)));
-		liveCounts[target.id] = before + moved.length;
+		liveCounts[target.id] = {
+			open: before.open + moved.length,
+			active: before.active + moved.filter((t) => !isOnHold(t)).length
+		};
 		const ok = await controller.moveManyToProject(ids, target.id, target.name);
 		if (!ok) liveCounts[target.id] = before;
 		return ok;

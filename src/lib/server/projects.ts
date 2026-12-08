@@ -51,6 +51,8 @@ export interface ProjectSummary {
 	countSubtasks: boolean;
 	/** Open tasks, counting subtasks only if `countSubtasks` is set. */
 	openCount: number;
+	/** `openCount` without the tasks on hold: what the sidebar shows. */
+	activeCount: number;
 	totalCount: number;
 }
 
@@ -99,6 +101,8 @@ export async function listUserProjects(
 					projectId: todos.projectId,
 					open: sql<number>`sum(case when ${todos.completed} = false then 1 else 0 end)`,
 					openRoots: sql<number>`sum(case when ${todos.completed} = false and ${todos.parentId} is null then 1 else 0 end)`,
+					active: sql<number>`sum(case when ${todos.completed} = false and ${todos.onHoldAt} is null then 1 else 0 end)`,
+					activeRoots: sql<number>`sum(case when ${todos.completed} = false and ${todos.onHoldAt} is null and ${todos.parentId} is null then 1 else 0 end)`,
 					total: sql<number>`count(*)`
 				})
 				.from(todos)
@@ -127,6 +131,7 @@ export async function listUserProjects(
 			sortOrder: r.sortOrder,
 			countSubtasks,
 			openCount: Number((countSubtasks ? c?.open : c?.openRoots) ?? 0),
+			activeCount: Number((countSubtasks ? c?.active : c?.activeRoots) ?? 0),
 			totalCount: Number(c?.total ?? 0)
 		};
 	});

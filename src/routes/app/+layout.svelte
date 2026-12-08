@@ -488,7 +488,9 @@
 </svelte:head>
 
 {#snippet projectLink(p: (typeof data.projects)[number], folderId: string | null = null)}
-	{@const openCount = liveCounts[p.id] ?? p.openCount}
+	{@const counts = liveCounts[p.id] ?? { open: p.openCount, active: p.activeCount }}
+	<!-- Tasks on hold are parked: they aren't counted, but they aren't done either. -->
+	{@const openCount = counts.active}
 	{@const movable = p.status !== 'archived'}
 	{@const renaming = renamingProjectId === p.id}
 	{#if renaming}
@@ -540,7 +542,7 @@
 			{/if}
 			{#if openCount > 0}
 				<span class="p-count">{openCount}</span>
-			{:else if p.totalCount > 0}
+			{:else if p.totalCount > 0 && counts.open === 0}
 				<span class="p-done" title="All tasks done"><Icon name="check" size={13} strokeWidth={3} /></span>
 			{/if}
 		</a>
