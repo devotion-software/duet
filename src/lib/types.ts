@@ -134,6 +134,12 @@ export interface MoveTarget {
 	group?: string;
 }
 
+/** A project to choose a task from, e.g. for a dependency. */
+export interface ProjectChoice extends MoveTarget {
+	icon: string;
+	iconUrl: string | null;
+}
+
 export interface Todo {
 	id: string;
 	projectId: string;

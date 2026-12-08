@@ -32,6 +32,7 @@
 		type Tag,
 		type Category,
 		type MoveTarget,
+		type ProjectChoice,
 		type Urgency
 	} from '#lib/types';
 	import { buildSidebar } from '#lib/sidebar';
@@ -245,30 +246,32 @@
 	const openGroups = $derived(
 		groupTodos(openTodos, view.group, { categories: data.categories, tags: data.tags, members: data.members })
 	);
-	// Other non-archived projects this user can edit, as destinations for moving a task.
-	// In sidebar order, labelled by folder; projects outside any folder come first so none
-	// of them reads as belonging to the folder heading above it.
-	const moveTargets = $derived.by((): MoveTarget[] => {
-		const byId = new Map(
-			data.projects
-				.filter((p) => p.id !== data.project.id && p.status !== 'archived' && p.role !== 'viewer')
-				.map((p) => [p.id, p])
-		);
-		const loose: MoveTarget[] = [];
-		const grouped: MoveTarget[] = [];
+	// Non-archived projects in sidebar order, labelled by folder; projects outside any
+	// folder come first so none of them reads as belonging to the folder heading above it.
+	const sidebarProjects = $derived.by((): ProjectChoice[] => {
+		const byId = new Map(data.projects.filter((p) => p.status !== 'archived').map((p) => [p.id, p]));
+		const choice = (id: string, group?: string): ProjectChoice[] => {
+			const p = byId.get(id);
+			return p ? [{ id: p.id, name: p.name, group, icon: p.icon, iconUrl: p.iconUrl }] : [];
+		};
+		const loose: ProjectChoice[] = [];
+		const grouped: ProjectChoice[] = [];
 		for (const item of buildSidebar(data.folders, data.projects)) {
 			if (item.type === 'project') {
-				const p = byId.get(item.id);
-				if (p) loose.push({ id: p.id, name: p.name });
+				loose.push(...choice(item.id));
 				continue;
 			}
 			const folder = data.folders.find((f) => f.id === item.id)?.name;
-			for (const id of item.projectIds) {
-				const p = byId.get(id);
-				if (p) grouped.push({ id: p.id, name: p.name, group: folder });
-			}
+			for (const id of item.projectIds) grouped.push(...choice(id, folder));
 		}
 		return [...loose, ...grouped];
+	});
+	// Other projects this user can edit, as destinations for moving a task.
+	const moveTargets = $derived.by((): MoveTarget[] => {
+		const editable = new Set(data.projects.filter((p) => p.role !== 'viewer').map((p) => p.id));
+		return sidebarProjects
+			.filter((p) => p.id !== data.project.id && editable.has(p.id))
+			.map(({ id, name, group }) => ({ id, name, group }));
 	});
 	const treeMode = $derived(controller.items.some((t) => t.parentId));
 
@@ -1327,6 +1330,7 @@
 		clientId={controller.clientId}
 		onTodoChanged={(raw) => controller.merge([raw])}
 		{moveTargets}
+		projects={sidebarProjects}
 		onMoveToProject={async (target) => {
 			if (await moveTasks([selected!.id], target)) selectTodo(null);
 		}}

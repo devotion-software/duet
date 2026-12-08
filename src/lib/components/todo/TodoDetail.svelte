@@ -13,6 +13,7 @@
 	import SubtaskAdd from '#lib/components/todo/SubtaskAdd.svelte';
 	import TodoHistory from '#lib/components/todo/TodoHistory.svelte';
 	import TodoUpdates from '#lib/components/todo/TodoUpdates.svelte';
+	import DependencyPicker from '#lib/components/todo/DependencyPicker.svelte';
 	import { toDateInput } from '#lib/date';
 	import { Copied } from '#lib/copied.svelte';
 	import { toasts } from '#lib/components/ui/toast.svelte';
@@ -33,6 +34,7 @@
 		type Member,
 		type Attachment,
 		type MoveTarget,
+		type ProjectChoice,
 		type TodoRef,
 		type TaskStatus
 	} from '#lib/types';
@@ -85,6 +87,8 @@
 		projectName?: string;
 		/** Other projects the user can edit, to move this task to. */
 		moveTargets?: MoveTarget[];
+		/** Projects to pick a task this one waits on from, in sidebar order, this one included. */
+		projects?: ProjectChoice[];
 		onMoveToProject?: (target: MoveTarget) => void;
 		onAddSubtask: (title: string) => Promise<unknown>;
 		/** Focus the title field, cursor at the end, as soon as the panel opens. */
@@ -130,6 +134,7 @@
 		onTodoChanged,
 		clientId,
 		moveTargets = [],
+		projects = [],
 		onMoveToProject,
 		onAddSubtask,
 		focusTitle = false,
@@ -180,8 +185,8 @@
 	);
 	const waitingOn = $derived(dependencies.filter((d) => !d.completed).length);
 	// Tasks in this project that already wait on this one, directly or through others:
-	// waiting on any of them would make the tasks wait on each other. (The server also
-	// catches loops that run through other projects.)
+	// waiting on any of them would make the tasks wait on each other. The picker marks
+	// them; the server also catches loops that run through other projects.
 	const dependents = $derived.by(() => {
 		const waitedOnBy = new Map<string, string[]>();
 		for (const t of projectTasks)
@@ -196,30 +201,7 @@
 				}
 		return found;
 	});
-	const shortTitle = (title: string) => (title.length > 70 ? `${title.slice(0, 69)}…` : title);
-	// Open tasks it could wait on: not itself, not already chosen, not one that waits on it.
-	// This project's come first; other projects' load with the picker, as for task links.
-	const dependencyOptions = $derived(
-		[
-			...projectTasks.map((t) => ({ ...t, projectName: '' })),
-			...(taskOptions ?? []).filter((t) => t.projectId !== todo.projectId)
-		]
-			.filter(
-				(t) =>
-					t.id !== todo.id && !t.completed && !todo.dependsOnIds.includes(t.id) && !dependents.has(t.id)
-			)
-			.sort((a, b) => {
-				const aMine = a.projectId === todo.projectId;
-				const bMine = b.projectId === todo.projectId;
-				if (aMine !== bMine) return aMine ? -1 : 1;
-				return aMine ? 0 : a.projectName.localeCompare(b.projectName) || a.projectId.localeCompare(b.projectId);
-			})
-			.map((t) => ({
-				value: t.id,
-				label: shortTitle(t.title),
-				group: t.projectId === todo.projectId ? 'This project' : t.projectName
-			}))
-	);
+	let pickingDependency = $state(false);
 	function addDependency(id: string | null) {
 		if (id) onUpdate({ dependsOnIds: [...todo.dependsOnIds, id] });
 	}
@@ -934,18 +916,17 @@
 						</ul>
 					{/if}
 					{#if canEdit}
-						<div class="link-task-picker" onfocusin={loadTaskOptions}>
-							<Select
-								size="sm"
-								variant="ghost"
-								value={null}
-								momentary
-								placeholder={loadingTaskOptions ? 'Loading tasks…' : '+ Add a task this waits on'}
-								aria-label="Add a task this waits on"
-								options={dependencyOptions}
-								onvalue={addDependency}
-							/>
-						</div>
+						<button class="dep-add" onclick={() => (pickingDependency = true)}>
+							+ Add a task this waits on
+						</button>
+						<DependencyPicker
+							bind:open={pickingDependency}
+							{todo}
+							{projects}
+							current={{ tasks: projectTasks, categories, tags, members }}
+							{dependents}
+							onpick={addDependency}
+						/>
 					{/if}
 				</div>
 			{/if}
@@ -1627,6 +1608,18 @@
 	}
 	.link-url {
 		flex: 1;
+	}
+	.dep-add {
+		align-self: flex-start;
+		padding: var(--space-1) var(--space-2);
+		margin-left: calc(-1 * var(--space-2));
+		border-radius: var(--radius-sm);
+		font-size: var(--text-sm);
+		color: var(--text-subtle);
+	}
+	.dep-add:hover {
+		background: var(--surface-hover);
+		color: var(--text);
 	}
 	.link-task-picker {
 		display: flex;
