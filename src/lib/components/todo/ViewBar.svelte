@@ -85,6 +85,7 @@
 			view.filter[field].map((value) => ({
 				field,
 				value,
+				not: view.exclude.includes(field),
 				label: options[field].find((o) => o.value === value)?.label ?? 'Unknown'
 			}))
 		)
@@ -121,6 +122,15 @@
 	function toggleFilter(field: FilterField, value: string) {
 		const list = view.filter[field];
 		view.filter[field] = list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
+	}
+	function toggleExclude(field: FilterField) {
+		view.exclude = view.exclude.includes(field)
+			? view.exclude.filter((f) => f !== field)
+			: [...view.exclude, field];
+	}
+	function clearFilters() {
+		view.filter = emptyFilter();
+		view.exclude = [];
 	}
 	function reset() {
 		view = defaultView();
@@ -361,6 +371,17 @@
 					<div class="section">
 						<div class="section-head">
 							{FILTER_LABELS[field]}
+							<button
+								class="mode"
+								class:not={view.exclude.includes(field)}
+								title={view.exclude.includes(field)
+									? 'Showing tasks that match none of these; click to show tasks that match any'
+									: 'Showing tasks that match any of these; click to show tasks that match none'}
+								aria-pressed={view.exclude.includes(field)}
+								onclick={() => toggleExclude(field)}
+							>
+								{view.exclude.includes(field) ? 'is not' : 'is'}
+							</button>
 							{#if view.filter[field].length}
 								<button class="link" onclick={() => (view.filter[field] = [])}>Clear</button>
 							{/if}
@@ -379,7 +400,7 @@
 				{/each}
 				{#if activeFilters}
 					<hr />
-					<button class="pop-item" onclick={() => (view.filter = emptyFilter())}>
+					<button class="pop-item" onclick={clearFilters}>
 						<Icon name="x" size={14} /> Clear all filters
 					</button>
 				{/if}
@@ -390,10 +411,11 @@
 	{#each chips as chip (chip.field + ':' + chip.value)}
 		<button
 			class="chip"
+			class:not={chip.not}
 			title="Remove filter"
 			onclick={() => toggleFilter(chip.field, chip.value)}
 		>
-			<span class="chip-field">{FILTER_LABELS[chip.field]}:</span>
+			<span class="chip-field">{FILTER_LABELS[chip.field]}{chip.not ? ' is not' : ''}:</span>
 			{chip.label}
 			<Icon name="x" size={12} />
 		</button>
@@ -611,7 +633,7 @@
 	.section-head {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
+		gap: var(--space-2);
 		padding: var(--space-1) var(--space-3);
 		color: var(--text-faint);
 		font-size: 11px;
@@ -620,9 +642,32 @@
 		letter-spacing: 0.04em;
 	}
 	.link {
+		margin-left: auto;
 		color: var(--accent-text);
 		text-transform: none;
 		letter-spacing: 0;
+	}
+	/* "is" / "is not": flips the field to show tasks matching none of its values. */
+	.mode {
+		padding: 0 6px;
+		border-radius: var(--radius-full);
+		border: 1px solid var(--border-subtle);
+		color: var(--text-faint);
+		font-size: 10px;
+		text-transform: none;
+		letter-spacing: 0;
+		line-height: 16px;
+	}
+	.mode:hover {
+		color: var(--text);
+		background: var(--surface-hover);
+	}
+	.mode.not {
+		border-color: var(--danger);
+		color: var(--danger);
+	}
+	.chip.not .chip-field {
+		color: var(--danger);
 	}
 	.pop-item {
 		display: flex;

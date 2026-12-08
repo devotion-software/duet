@@ -39,6 +39,8 @@ export interface ViewState {
 	reverse: boolean;
 	group: GroupKey;
 	filter: ViewFilter;
+	/** Filter fields that are inverted: show tasks that match none of the chosen values. */
+	exclude: FilterField[];
 }
 
 export function isManualSort(sort: SortKey[]): boolean {
@@ -87,7 +89,7 @@ export function emptyFilter(): ViewFilter {
 	return { statuses: [], categories: [], tags: [], assignees: [], deadlines: [], urgencies: [], sizes: [] };
 }
 export function defaultView(): ViewState {
-	return { sort: ['manual'], reverse: false, group: 'none', filter: emptyFilter() };
+	return { sort: ['manual'], reverse: false, group: 'none', filter: emptyFilter(), exclude: [] };
 }
 export function filterCount(f: ViewFilter): number {
 	return Object.values(f).reduce((n, v) => n + v.length, 0);
@@ -101,6 +103,8 @@ export function viewsEqual(a: ViewState, b: ViewState): boolean {
 		const x = [...a.filter[key]].sort();
 		const y = [...b.filter[key]].sort();
 		if (x.length !== y.length || x.some((v, i) => v !== y[i])) return false;
+		// Inversion only matters for a field with values chosen.
+		if (x.length && a.exclude.includes(key) !== b.exclude.includes(key)) return false;
 	}
 	return true;
 }
@@ -119,6 +123,8 @@ export function parseView(raw: string | null): ViewState {
 		view.reverse = !!v.reverse;
 		for (const k of Object.keys(view.filter) as FilterField[])
 			if (Array.isArray(v.filter?.[k])) view.filter[k] = v.filter[k].filter((x: unknown) => typeof x === 'string');
+		if (Array.isArray(v.exclude))
+			view.exclude = v.exclude.filter((k: unknown): k is FilterField => typeof k === 'string' && k in FILTER_LABELS);
 	} catch {
 		/* ignore corrupt storage */
 	}
@@ -138,17 +144,27 @@ export function deadlineBucket(deadline: Date | null, now = new Date()): Deadlin
 
 // ── Filtering ──
 
-export function matchesFilter(t: Todo, f: ViewFilter): boolean {
-	const has = (list: string[], v: string) => !list.length || list.includes(v);
-	return (
-		has(f.statuses, taskStatus(t)) &&
-		has(f.categories, t.categoryId ?? '') &&
-		has(f.assignees, t.assigneeId ?? '') &&
-		has(f.urgencies, t.urgency ?? '') &&
-		has(f.sizes, t.size ?? '') &&
-		has(f.deadlines, deadlineBucket(t.deadline)) &&
-		(!f.tags.length || (t.tags.length ? t.tags.some((x) => f.tags.includes(x.id)) : f.tags.includes('')))
-	);
+/**
+ * Whether a task passes the filter. Within a field any chosen value matches; an
+ * excluded field flips that, so the task must match none of them (for tags: carry
+ * none of the chosen tags).
+ */
+export function matchesFilter(t: Todo, f: ViewFilter, exclude: FilterField[] = []): boolean {
+	const values: Record<FilterField, string[]> = {
+		statuses: [taskStatus(t)],
+		categories: [t.categoryId ?? ''],
+		assignees: [t.assigneeId ?? ''],
+		urgencies: [t.urgency ?? ''],
+		sizes: [t.size ?? ''],
+		deadlines: [deadlineBucket(t.deadline)],
+		tags: t.tags.length ? t.tags.map((x) => x.id) : ['']
+	};
+	return (Object.keys(values) as FilterField[]).every((field) => {
+		const list = f[field];
+		if (!list.length) return true;
+		const hit = values[field].some((v) => list.includes(v));
+		return exclude.includes(field) ? !hit : hit;
+	});
 }
 
 // ── Sorting ──

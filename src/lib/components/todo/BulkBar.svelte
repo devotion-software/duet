@@ -12,6 +12,7 @@
 		SIZE_META,
 		isInProgress,
 		isToTest,
+		isOnHold,
 		type Todo,
 		type Tag,
 		type Category,
@@ -67,6 +68,7 @@
 	const allStarted = $derived(selected.length > 0 && selected.every(isInProgress));
 	// Likewise, if everything selected is already marked to test, the action clears it.
 	const allToTest = $derived(selected.length > 0 && selected.every(isToTest));
+	const allOnHold = $derived(selected.length > 0 && selected.every(isOnHold));
 
 	async function deleteSelected() {
 		const n = selected.length;
@@ -301,6 +303,10 @@
 		<button class="ctl" disabled={busy} onclick={() => apply({ toTest: !allToTest })}>
 			<Icon name="eye" size={14} />
 			{allToTest ? 'Clear to test' : 'To test'}
+		</button>
+		<button class="ctl" disabled={busy} onclick={() => apply({ onHold: !allOnHold })}>
+			<Icon name="pause" size={14} />
+			{allOnHold ? 'Off hold' : 'On hold'}
 		</button>
 		<button class="ctl" disabled={busy} onclick={() => apply({ completed: !allDone })}>
 			<Icon name={allDone ? 'circle' : 'check-circle'} size={14} />

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, notInArray, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/mysql-core';
 import { db } from './db';
 import {
@@ -9,6 +9,8 @@ import {
 	savedViews,
 	attachments,
 	todoLinks,
+	todoDependencies,
+	todoUpdates,
 	projects,
 	projectMembers,
 	type Urgency,
@@ -123,7 +125,7 @@ async function setCompleted(
 			.update(todos)
 			.set(
 				completed
-					? { completed, completedAt: new Date(), startedAt: null, testingAt: null, notDoing }
+					? { completed, completedAt: new Date(), startedAt: null, testingAt: null, onHoldAt: null, notDoing }
 					: { completed, completedAt: null, notDoing: false }
 			)
 			.where(and(inArray(todos.id, targets), eq(todos.completed, !completed)));
@@ -245,6 +247,8 @@ export interface TodoItem {
 	completedAt: Date | null;
 	notDoing: boolean;
 	startedAt: Date | null;
+	testingAt: Date | null;
+	onHoldAt: Date | null;
 	aiTouchedAt: Date | null;
 	deadline: Date | null;
 	urgency: Urgency | null;
@@ -259,6 +263,8 @@ export interface TodoItem {
 	tags: TodoTag[];
 	attachments: AttachmentRef[];
 	links: TodoLink[];
+	dependsOnIds: string[];
+	updateCount: number;
 }
 
 export async function listTodos(projectId: string): Promise<TodoItem[]> {
@@ -308,7 +314,8 @@ export async function listTodos(projectId: string): Promise<TodoItem[]> {
 		})
 		.from(attachments)
 		.innerJoin(todos, eq(todos.id, attachments.todoId))
-		.where(liveIn(projectId))
+		// Files posted with an update are shown with that update, not on the task.
+		.where(and(liveIn(projectId), isNull(attachments.updateId)))
 		.orderBy(asc(attachments.createdAt));
 
 	const attByTodo = new Map<string, AttachmentRef[]>();
@@ -372,6 +379,25 @@ export async function listTodos(projectId: string): Promise<TodoItem[]> {
 		linksByTodo.set(l.todoId, list);
 	}
 
+	// Only live dependencies count; a deleted one no longer holds anything up.
+	const dependsOn = alias(todos, 'depends_on');
+	const depRows = await db
+		.select({ todoId: todoDependencies.todoId, dependsOnId: todoDependencies.dependsOnId })
+		.from(todoDependencies)
+		.innerJoin(todos, eq(todos.id, todoDependencies.todoId))
+		.innerJoin(dependsOn, eq(dependsOn.id, todoDependencies.dependsOnId))
+		.where(and(liveIn(projectId), isNull(dependsOn.deletedAt)));
+	const updateRows = await db
+		.select({ todoId: todoUpdates.todoId, n: sql<number>`count(*)`.mapWith(Number) })
+		.from(todoUpdates)
+		.innerJoin(todos, eq(todos.id, todoUpdates.todoId))
+		.where(liveIn(projectId))
+		.groupBy(todoUpdates.todoId);
+	const updateCounts = new Map(updateRows.map((r) => [r.todoId, r.n]));
+
+	const depsByTodo = new Map<string, string[]>();
+	for (const d of depRows) depsByTodo.set(d.todoId, [...(depsByTodo.get(d.todoId) ?? []), d.dependsOnId]);
+
 	return rows.map((r) => ({
 		id: r.todo.id,
 		projectId: r.todo.projectId,
@@ -383,6 +409,7 @@ export async function listTodos(projectId: string): Promise<TodoItem[]> {
 		notDoing: r.todo.notDoing,
 		startedAt: r.todo.startedAt,
 		testingAt: r.todo.testingAt,
+		onHoldAt: r.todo.onHoldAt,
 		aiTouchedAt: r.todo.aiTouchedAt,
 		deadline: r.todo.deadline,
 		urgency: r.todo.urgency,
@@ -396,7 +423,9 @@ export async function listTodos(projectId: string): Promise<TodoItem[]> {
 		updatedAt: r.todo.updatedAt,
 		tags: tagsByTodo.get(r.todo.id) ?? [],
 		attachments: attByTodo.get(r.todo.id) ?? [],
-		links: linksByTodo.get(r.todo.id) ?? []
+		links: linksByTodo.get(r.todo.id) ?? [],
+		dependsOnIds: depsByTodo.get(r.todo.id) ?? [],
+		updateCount: updateCounts.get(r.todo.id) ?? 0
 	}));
 }
 
@@ -412,6 +441,8 @@ export interface TodoInput {
 	size?: Size | null;
 	tagIds?: string[];
 	completed?: boolean;
+	/** Must already be checked with `validateDependencies`. */
+	dependsOnIds?: string[];
 }
 
 /** Start or stop progress on tasks; starting a done task reopens it (and its ancestors). */
@@ -424,7 +455,7 @@ async function setInProgress(conn: Conn, projectId: string, ids: string[], inPro
 	// Keep the original start time for tasks already in progress; back in progress means not awaiting testing.
 	await conn
 		.update(todos)
-		.set({ startedAt: sql`coalesce(${todos.startedAt}, now(3))`, testingAt: null })
+		.set({ startedAt: sql`coalesce(${todos.startedAt}, now(3))`, testingAt: null, onHoldAt: null })
 		.where(inArray(todos.id, ids));
 	return reopened;
 }
@@ -439,9 +470,65 @@ async function setTesting(conn: Conn, projectId: string, ids: string[], toTest: 
 	// Keep the original mark time for tasks already awaiting testing; superseded by active work.
 	await conn
 		.update(todos)
-		.set({ testingAt: sql`coalesce(${todos.testingAt}, now(3))`, startedAt: null })
+		.set({ testingAt: sql`coalesce(${todos.testingAt}, now(3))`, startedAt: null, onHoldAt: null })
 		.where(inArray(todos.id, ids));
 	return reopened;
+}
+
+/** Put tasks on hold (or take them off it); holding a done task reopens it (and its ancestors). */
+async function setOnHold(conn: Conn, projectId: string, ids: string[], onHold: boolean) {
+	if (!onHold) {
+		await conn.update(todos).set({ onHoldAt: null }).where(inArray(todos.id, ids));
+		return [];
+	}
+	const reopened = await setCompleted(conn, projectId, ids, false);
+	// Paused work is neither in progress nor awaiting testing.
+	await conn
+		.update(todos)
+		.set({ onHoldAt: sql`coalesce(${todos.onHoldAt}, now(3))`, startedAt: null, testingAt: null })
+		.where(inArray(todos.id, ids));
+	return reopened;
+}
+
+export class DependencyError extends Error {}
+
+/**
+ * Check the tasks `todoId` should depend on: each must be a live task in the same
+ * project, not the task itself, and not (transitively) depend on it already.
+ * Returns the de-duplicated ids or throws a DependencyError.
+ */
+export async function validateDependencies(projectId: string, todoId: string, ids: unknown): Promise<string[]> {
+	if (!Array.isArray(ids)) throw new DependencyError('dependsOnIds must be a list of task ids');
+	const wanted = [...new Set(ids.filter((x): x is string => typeof x === 'string' && !!x))];
+	if (!wanted.length) return [];
+	if (wanted.includes(todoId)) throw new DependencyError("A task can't depend on itself");
+	const tree = await loadTree(db, projectId);
+	if (wanted.some((id) => !tree.has(id))) throw new DependencyError('Dependency not found in this project');
+
+	// Walk what each new dependency already depends on; reaching todoId would be a cycle.
+	const edges = await db
+		.select({ todoId: todoDependencies.todoId, dependsOnId: todoDependencies.dependsOnId })
+		.from(todoDependencies)
+		.innerJoin(todos, eq(todos.id, todoDependencies.todoId))
+		.where(liveIn(projectId));
+	const next = new Map<string, string[]>();
+	for (const e of edges) next.set(e.todoId, [...(next.get(e.todoId) ?? []), e.dependsOnId]);
+	const seen = new Set<string>();
+	const stack = [...wanted];
+	while (stack.length) {
+		const id = stack.pop()!;
+		if (id === todoId) throw new DependencyError('That would make the tasks wait on each other');
+		if (seen.has(id)) continue;
+		seen.add(id);
+		stack.push(...(next.get(id) ?? []));
+	}
+	return wanted;
+}
+
+async function setDependencies(conn: Conn, todoId: string, dependsOnIds: string[]) {
+	await conn.delete(todoDependencies).where(eq(todoDependencies.todoId, todoId));
+	if (dependsOnIds.length)
+		await conn.insert(todoDependencies).values(dependsOnIds.map((dependsOnId) => ({ todoId, dependsOnId })));
 }
 
 export async function createTodo(projectId: string, userId: string, input: TodoInput) {
@@ -478,7 +565,7 @@ export async function createTodo(projectId: string, userId: string, input: TodoI
 export async function updateTodo(
 	projectId: string,
 	todoId: string,
-	input: Partial<TodoInput> & { inProgress?: boolean; toTest?: boolean },
+	input: Partial<TodoInput> & { inProgress?: boolean; toTest?: boolean; onHold?: boolean },
 	actorId: string
 ): Promise<string[]> {
 	return tracked(db, projectId, actorId, async () => {
@@ -510,10 +597,13 @@ export async function updateTodo(
 			await db.update(todos).set(values).where(eq(todos.id, todoId));
 		}
 		if (input.tagIds !== undefined) await setTodoTags(todoId, input.tagIds);
+		if (input.dependsOnIds !== undefined) await setDependencies(db, todoId, input.dependsOnIds);
 		if (input.inProgress !== undefined)
 			affected = [...affected, ...(await setInProgress(db, projectId, [todoId], input.inProgress))];
 		if (input.toTest !== undefined)
 			affected = [...affected, ...(await setTesting(db, projectId, [todoId], input.toTest))];
+		if (input.onHold !== undefined)
+			affected = [...affected, ...(await setOnHold(db, projectId, [todoId], input.onHold))];
 		return affected;
 	});
 }
@@ -529,6 +619,7 @@ export interface BulkPatch {
 	notDoing?: boolean;
 	inProgress?: boolean;
 	toTest?: boolean;
+	onHold?: boolean;
 	/** Tags are added/removed per todo rather than replaced wholesale. */
 	addTagIds?: string[];
 	removeTagIds?: string[];
@@ -573,6 +664,9 @@ export async function bulkUpdateTodos(
 			if (patch.toTest !== undefined) {
 				for (const id of await setTesting(tx, projectId, ids, patch.toTest)) touched.add(id);
 			}
+			if (patch.onHold !== undefined) {
+				for (const id of await setOnHold(tx, projectId, ids, patch.onHold)) touched.add(id);
+			}
 
 			const add = [...new Set(patch.addTagIds ?? [])].filter(Boolean);
 			if (add.length) {
@@ -614,6 +708,114 @@ export async function toggleTodo(
 /** Delete a todo and its subtasks; returns every deleted id. */
 export async function deleteTodo(projectId: string, todoId: string, actorId: string) {
 	return db.transaction((tx) => deleteSubtrees(tx, projectId, [todoId], actorId));
+}
+
+export class MoveError extends Error {}
+
+/**
+ * Move a task, with all its subtasks, to another project. It lands at the top of
+ * the target's list (a subtask becomes top-level there). Categories and tags are
+ * matched by name in the target, created if missing; an assignee who isn't a
+ * member there is cleared. Dependencies that would cross projects are dropped;
+ * links, attachments and history go with the task. Returns the moved ids
+ * (root first), or null if the task isn't a live task in `fromProjectId`.
+ */
+export async function moveTodoToProject(
+	fromProjectId: string,
+	todoId: string,
+	toProjectId: string,
+	actorId: string
+): Promise<string[] | null> {
+	if (fromProjectId === toProjectId) throw new MoveError('The task is already in that project');
+	return db.transaction(async (tx) => {
+		const tree = await loadTree(tx, fromProjectId);
+		if (!tree.has(todoId)) return null;
+		const ids = subtreeLevels(tree, [todoId]).flat();
+
+		const rows = await tx
+			.select({
+				id: todos.id,
+				assigneeId: todos.assigneeId,
+				catName: categories.name,
+				catColor: categories.color
+			})
+			.from(todos)
+			.leftJoin(categories, eq(categories.id, todos.categoryId))
+			.where(inArray(todos.id, ids));
+		const tagRows = await tx
+			.select({ todoId: todoTags.todoId, name: tags.name, color: tags.color })
+			.from(todoTags)
+			.innerJoin(tags, eq(tags.id, todoTags.tagId))
+			.where(inArray(todoTags.todoId, ids));
+		const names = new Map(
+			(
+				await tx
+					.select({ id: projects.id, name: projects.name })
+					.from(projects)
+					.where(inArray(projects.id, [fromProjectId, toProjectId]))
+			).map((p) => [p.id, p.name])
+		);
+
+		const categoryIds = await ensureNamed(
+			tx,
+			categories,
+			toProjectId,
+			rows.flatMap((r) => (r.catName ? [{ name: r.catName, color: r.catColor! }] : []))
+		);
+		const tagIds = await ensureNamed(tx, tags, toProjectId, tagRows);
+		const members = new Set(
+			(
+				await tx
+					.select({ userId: projectMembers.userId })
+					.from(projectMembers)
+					.where(eq(projectMembers.projectId, toProjectId))
+			).map((r) => r.userId)
+		);
+
+		// Dependencies only make sense within a project.
+		await tx
+			.delete(todoDependencies)
+			.where(
+				or(
+					and(inArray(todoDependencies.todoId, ids), notInArray(todoDependencies.dependsOnId, ids)),
+					and(inArray(todoDependencies.dependsOnId, ids), notInArray(todoDependencies.todoId, ids))
+				)
+			);
+
+		await tx.update(todos).set({ projectId: toProjectId }).where(inArray(todos.id, ids));
+		await tx
+			.update(todos)
+			.set({ parentId: null, sortOrder: await siblingSortOrder(tx, toProjectId, null) })
+			.where(eq(todos.id, todoId));
+		for (const r of rows) {
+			await tx
+				.update(todos)
+				.set({
+					categoryId: (r.catName && categoryIds.get(r.catName.toLowerCase())) || null,
+					assigneeId: r.assigneeId && members.has(r.assigneeId) ? r.assigneeId : null
+				})
+				.where(eq(todos.id, r.id));
+		}
+		if (tagRows.length) {
+			await tx.delete(todoTags).where(inArray(todoTags.todoId, ids));
+			const links = new Map<string, { todoId: string; tagId: string }>();
+			for (const t of tagRows) {
+				const tagId = tagIds.get(t.name.toLowerCase());
+				if (tagId) links.set(`${t.todoId}:${tagId}`, { todoId: t.todoId, tagId });
+			}
+			if (links.size) await tx.insert(todoTags).values([...links.values()]);
+		}
+
+		await recordEvents(tx, actorId, [
+			{
+				todoId,
+				field: 'project',
+				from: names.get(fromProjectId) ?? null,
+				to: names.get(toProjectId) ?? null
+			}
+		]);
+		return ids;
+	});
 }
 
 /** Verify a live todo belongs to a project (authorization guard for mutations). */
@@ -809,7 +1011,22 @@ async function ensureNamed(
  * their given order at the top of the list; tags and categories are matched
  * by name (created if missing) and assignees kept only if they're members.
  */
-export async function importTodos(projectId: string, userId: string, items: ImportItem[]) {
+/** Values applied to every imported task that doesn't set its own (tags are added to its own). */
+export interface ImportDefaults {
+	categoryId: string | null;
+	assigneeId: string | null;
+	deadline: Date | null;
+	urgency: Urgency | null;
+	size: Size | null;
+	tagIds: string[];
+}
+
+export async function importTodos(
+	projectId: string,
+	userId: string,
+	items: ImportItem[],
+	defaults: ImportDefaults | null = null
+) {
 	// Drop blank items, re-pointing parent indexes at the surviving positions.
 	const kept = new Map<number, number>();
 	items.forEach((i, idx) => {
@@ -849,7 +1066,10 @@ export async function importTodos(projectId: string, userId: string, items: Impo
 		const links: { todoId: string; tagId: string }[] = [];
 		const rows = items.map((i, idx) => {
 			const id = ids[idx];
-			const itemTagIds = new Set((i.tags ?? []).map((t) => tagIds.get(t.name.toLowerCase())));
+			const itemTagIds = new Set([
+				...(i.tags ?? []).map((t) => tagIds.get(t.name.toLowerCase())),
+				...(defaults?.tagIds ?? [])
+			]);
 			for (const tagId of itemTagIds) if (tagId) links.push({ todoId: id, tagId });
 			return {
 				id,
@@ -859,11 +1079,13 @@ export async function importTodos(projectId: string, userId: string, items: Impo
 				description: i.description?.trim().slice(0, MAX_DESCRIPTION_LEN) || null,
 				completed: i.completed,
 				completedAt: i.completed ? (i.completedAt ?? now) : null,
-				deadline: i.deadline ?? null,
-				urgency: i.urgency ?? null,
-				size: i.size ?? null,
-				categoryId: (i.category && categoryIds.get(i.category.name.toLowerCase())) || null,
-				assigneeId: i.assigneeId && memberIds.has(i.assigneeId) ? i.assigneeId : null,
+				deadline: i.deadline ?? defaults?.deadline ?? null,
+				urgency: i.urgency ?? defaults?.urgency ?? null,
+				size: i.size ?? defaults?.size ?? null,
+				categoryId:
+					(i.category && categoryIds.get(i.category.name.toLowerCase())) || defaults?.categoryId || null,
+				assigneeId:
+					(i.assigneeId && memberIds.has(i.assigneeId) ? i.assigneeId : null) ?? defaults?.assigneeId ?? null,
 				// Larger sortOrder floats to the top, so the first item gets the highest.
 				sortOrder: base + items.length - 1 - idx,
 				createdById: userId

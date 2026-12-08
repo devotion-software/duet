@@ -21,7 +21,17 @@
 	import { formatTodoForCopy, formatTodosAsChecklist, formatTodosAsJson } from '#lib/todoFormat';
 	import { toasts } from '#lib/components/ui/toast.svelte';
 	import { onControl, shortcutAllowed } from '#lib/shortcuts';
-	import { isInProgress, type Todo, type Tag, type Category } from '#lib/types';
+	import {
+		isInProgress,
+		openDependencies,
+		SIZE_META,
+		URGENCY_META,
+		type Size,
+		type Todo,
+		type Tag,
+		type Category,
+		type Urgency
+	} from '#lib/types';
 
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -99,6 +109,7 @@
 	let search = $state('');
 	let showCompleted = $state(false);
 	let showNotDoing = $state(false);
+	let showWaiting = $state(false);
 	// Deep-link support: /app/slug?task=<id> opens that task's detail.
 	let selectedId = $state<string | null>(page.url.searchParams.get('task'));
 	let focusTitleOnOpen = $state(false);
@@ -204,7 +215,7 @@
 		const ids = new Set<string>();
 		for (const t of controller.items) {
 			if (query && !t.title.toLowerCase().includes(query)) continue;
-			if (filtering && !matchesFilter(t, view.filter)) continue;
+			if (filtering && !matchesFilter(t, view.filter, view.exclude)) continue;
 			ids.add(t.id);
 			for (const a of controller.ancestorsOf(t.id)) ids.add(a.id);
 		}
@@ -213,7 +224,12 @@
 	const shown = (list: Todo[]) => (matches ? list.filter((t) => matches.has(t.id)) : list);
 	const sorted = (list: Todo[]) => (isManualSort(view.sort) && !view.reverse ? list : [...list].sort(compare));
 	const childrenShown = (id: string) => sorted(shown(controller.childrenOf(id)));
-	const openTodos = $derived(sorted(shown(controller.openRoots)));
+	// Open tasks still waiting on other open tasks sit in their own section, out of the way.
+	const tasksById = $derived(new Map(controller.items.map((t) => [t.id, t])));
+	const waitingOn = (t: Todo) => openDependencies(t, tasksById).length;
+	const openOrWaiting = $derived(sorted(shown(controller.openRoots)));
+	const waitingTodos = $derived(openOrWaiting.filter((t) => waitingOn(t) > 0));
+	const openTodos = $derived(openOrWaiting.filter((t) => waitingOn(t) === 0));
 	// Completed tasks keep most-recently-done first unless a sort is chosen.
 	const doneTodos = $derived(isManualSort(view.sort) ? shown(controller.doneRoots) : sorted(shown(controller.doneRoots)));
 	const completedTodos = $derived(doneTodos.filter((t) => !t.notDoing));
@@ -221,6 +237,12 @@
 	// Grouping applies to top-level open tasks; subtasks stay with their parent.
 	const openGroups = $derived(
 		groupTodos(openTodos, view.group, { categories: data.categories, tags: data.tags, members: data.members })
+	);
+	// Other non-archived projects this user can edit, as destinations for moving a task.
+	const moveTargets = $derived(
+		data.projects
+			.filter((p) => p.id !== data.project.id && p.status !== 'archived' && p.role !== 'viewer')
+			.map((p) => ({ id: p.id, name: p.name }))
 	);
 	const treeMode = $derived(controller.items.some((t) => t.parentId));
 
@@ -263,8 +285,9 @@
 		else collapsedGroups.add(id);
 		localStorage.setItem(groupCollapseKey, JSON.stringify([...collapsedGroups]));
 	}
-	const isGroupCollapsed = (key: string) =>
-		view.group !== 'none' && !narrowed && collapsedGroups.has(groupId(key));
+	// Unlike subtrees, groups stay collapsible while searching or filtering: the header
+	// still shows how many matches each one holds, so nothing is silently hidden.
+	const isGroupCollapsed = (key: string) => view.group !== 'none' && collapsedGroups.has(groupId(key));
 	// Collapse/expand every group at once, preserving other groupings' remembered state.
 	const groupIds = $derived(openGroups.map((g) => groupId(g.key)));
 	const anyGroupExpanded = $derived(groupIds.some((id) => !collapsedGroups.has(id)));
@@ -400,6 +423,7 @@
 		...new Set(
 			visibleRows([
 				...openGroups.flatMap((g) => (isGroupCollapsed(g.key) ? [] : g.todos)),
+				...(showWaiting ? waitingTodos : []),
 				...(showCompleted ? completedTodos : []),
 				...(showNotDoing ? notDoingTodos : [])
 			])
@@ -645,9 +669,30 @@
 		else searchInput?.blur();
 	}
 
-	async function addTodo(title: string) {
+	/** The add-task bar's active defaults, in words, for the import dialog to offer. */
+	const defaultsSummary = $derived.by(() => {
+		const d = taskDefaults;
+		const out: string[] = [];
+		const category = data.categories.find((c) => c.id === d.categoryId);
+		if (category) out.push(`Category: ${category.name}`);
+		const assignee = data.members.find((m) => m.userId === d.assigneeId);
+		if (assignee) out.push(`Assignee: ${assignee.name || assignee.email}`);
+		if (d.deadline) out.push(`Deadline: ${new Date(d.deadline).toLocaleDateString()}`);
+		if (d.urgency) out.push(`Urgency: ${URGENCY_META[d.urgency as Urgency]?.label ?? d.urgency}`);
+		if (d.size) out.push(`Size: ${SIZE_META[d.size as Size]?.full ?? d.size}`);
+		const tagNames = data.tags.filter((t) => d.tagIds.includes(t.id)).map((t) => t.name);
+		if (tagNames.length) out.push(`Tags: ${tagNames.join(', ')}`);
+		return out;
+	});
+
+	async function addTodo(title: string, description: string | null = null, useDefaults = true) {
+		if (!useDefaults) {
+			await controller.add({ title, description });
+			return;
+		}
 		await controller.add({
 			title,
+			description,
 			categoryId: taskDefaults.categoryId,
 			assigneeId: taskDefaults.assigneeId,
 			deadline: taskDefaults.deadline,
@@ -840,6 +885,8 @@
 		onToggle={(id) => controller.toggle(id)}
 		onSetInProgress={canEdit ? (id, on) => controller.setInProgress(id, on) : undefined}
 		onSetTesting={canEdit ? (id, on) => controller.setTesting(id, on) : undefined}
+		onSetOnHold={canEdit ? (id, on) => controller.setOnHold(id, on) : undefined}
+		waitingOn={waitingOn(todo)}
 		onNotDoing={canEdit ? (id) => controller.toggle(id, true) : undefined}
 		onOpen={(t) => {
 			focusedId = t.id;
@@ -1078,7 +1125,7 @@
 				{#if filtering}
 					<span class="filtered-count">{matches?.size ?? 0} of {controller.items.length} tasks</span>
 				{/if}
-				{#if view.group !== 'none' && !narrowed && openGroups.length > 1}
+				{#if view.group !== 'none' && openGroups.length > 1}
 					<div class="group-tools">
 						{#if anyGroupExpanded}
 							<button class="tool-btn" onclick={() => setAllGroups(true)}>Collapse all</button>
@@ -1091,7 +1138,7 @@
 			</div>
 		{/if}
 
-		{#if openTodos.length === 0 && doneTodos.length === 0}
+		{#if openTodos.length === 0 && waitingTodos.length === 0 && doneTodos.length === 0}
 			<div class="empty-state">
 				<span class="es-emoji"><ProjectIcon icon={data.project.icon} iconUrl={data.project.iconUrl} /></span>
 				<h2>{narrowed ? 'No matching tasks' : 'No tasks yet'}</h2>
@@ -1118,7 +1165,6 @@
 						<button
 							class="group-toggle"
 							aria-expanded={!groupCollapsed}
-							disabled={narrowed}
 							onclick={() => toggleGroup(group.key)}
 						>
 							<Icon name={groupCollapsed ? 'chevron-right' : 'chevron-down'} size={15} />
@@ -1144,6 +1190,21 @@
 				{/if}
 			{/each}
 
+			{#if waitingTodos.length}
+				<div class="done-section">
+					<button class="done-toggle" onclick={() => (showWaiting = !showWaiting)}>
+						<Icon name={showWaiting ? 'chevron-down' : 'chevron-right'} size={15} />
+						Waiting on other tasks <span class="done-count">{waitingTodos.length}</span>
+					</button>
+					{#if showWaiting}
+						<section class="list" transition:slide={{ duration: 180 }}>
+							{#each waitingTodos as todo (todo.id)}
+								<div animate:flip={{ duration: 200 }}>{@render node(todo, 0)}</div>
+							{/each}
+						</section>
+					{/if}
+				</div>
+			{/if}
 			{#if completedTodos.length}
 				<div class="done-section">
 					<button class="done-toggle" onclick={() => (showCompleted = !showCompleted)}>
@@ -1190,6 +1251,26 @@
 		onToggle={(id) => controller.toggle(id)}
 		onSetInProgress={(id, on) => controller.setInProgress(id, on)}
 		onSetTesting={(id, on) => controller.setTesting(id, on)}
+		onSetOnHold={(id, on) => controller.setOnHold(id, on)}
+		projectTasks={controller.items}
+		projectName={data.project.name}
+		currentUserId={data.user.id}
+		{canManage}
+		clientId={controller.clientId}
+		onTodoChanged={(raw) => controller.merge([raw])}
+		{moveTargets}
+		onMoveToProject={async (projectId, projectName) => {
+			const id = selected!.id;
+			// Bump the target's sidebar count right away (this page's own count follows its task list).
+			const target = data.projects.find((p) => p.id === projectId);
+			const before = liveCounts[projectId] ?? target?.openCount ?? 0;
+			const moved = [...controller.withDescendants([id])]
+				.map((tid) => controller.items.find((t) => t.id === tid))
+				.filter((t): t is Todo => !!t && !t.completed && (target?.countSubtasks || t.id === id));
+			liveCounts[projectId] = before + moved.length;
+			if (await controller.moveToProject(id, projectId, projectName)) selectTodo(null);
+			else liveCounts[projectId] = before;
+		}}
 		onNotDoing={(id) => controller.toggle(id, true)}
 		onDelete={() => requestDelete(selected!, () => selectTodo(null))}
 		onDeleteKeyboard={() => requestDelete(selected!, () => selectTodo(null), { force: true })}
@@ -1244,7 +1325,16 @@
 	}}
 	onCancel={() => (pendingDelete = null)}
 />
-<ImportDialog bind:open={importOpen} initialText={importText} onImport={(t, g) => controller.importText(t, g)} />
+<ImportDialog
+	bind:open={importOpen}
+	initialText={importText}
+	{defaultsSummary}
+	onImport={(t, g, useDefaults) => controller.importText(t, g, useDefaults ? taskDefaults : null)}
+	onAddAsOne={async (title, notes, useDefaults) => {
+		await addTodo(title, notes || null, useDefaults);
+		return true;
+	}}
+/>
 <MembersDialog
 	bind:open={membersOpen}
 	projectId={data.project.id}

@@ -43,7 +43,8 @@ export const ROW_FIELDS = [
 	'notes',
 	'attachments',
 	'excerpt',
-	'assignee'
+	'assignee',
+	'updates'
 ] as const;
 export type RowField = (typeof ROW_FIELDS)[number];
 
@@ -239,6 +240,9 @@ export const todos = mysqlTable(
 		startedAt: timestamp('started_at', { fsp: 3 }),
 		// Set when work is done but awaiting testing; cleared when it's completed.
 		testingAt: timestamp('testing_at', { fsp: 3 }),
+		// Set while a task is paused (waiting on something outside the project); cleared
+		// when it's completed or work resumes. Excludes in progress / to test.
+		onHoldAt: timestamp('on_hold_at', { fsp: 3 }),
 		// Last time an AI-agent (API-key) request changed this task; shown as a
 		// badge in the task row. Never cleared, so it stays visible after the fact.
 		aiTouchedAt: timestamp('ai_touched_at', { fsp: 3 }),
@@ -288,6 +292,29 @@ export const todoTags = mysqlTable(
 	(t) => [primaryKey({ columns: [t.todoId, t.tagId] }), index('todo_tags_tag_idx').on(t.tagId)]
 );
 
+// Who/what made a change: a human through the app, or an AI agent through an
+// API-key-authenticated request (see server/request-context.ts).
+export const EVENT_SOURCES = ['user', 'ai'] as const;
+export type EventSource = (typeof EVENT_SOURCES)[number];
+
+// Progress notes on a task, like comments: markdown text plus any attached media
+// (attachments rows pointing here through updateId). Oldest first on the task.
+export const todoUpdates = mysqlTable(
+	'todo_updates',
+	{
+		id: id(),
+		todoId: varchar('todo_id', { length: 36 })
+			.notNull()
+			.references(() => todos.id, { onDelete: 'cascade' }),
+		authorId: varchar('author_id', { length: 36 }).references(() => user.id, { onDelete: 'set null' }),
+		body: text('body'),
+		source: mysqlEnum('source', EVENT_SOURCES).notNull().default('user'),
+		createdAt: createdAt(),
+		updatedAt: updatedAt()
+	},
+	(t) => [index('todo_updates_todo_idx').on(t.todoId, t.createdAt)]
+);
+
 export const attachments = mysqlTable(
 	'attachments',
 	{
@@ -295,6 +322,10 @@ export const attachments = mysqlTable(
 		todoId: varchar('todo_id', { length: 36 })
 			.notNull()
 			.references(() => todos.id, { onDelete: 'cascade' }),
+		// Set when the file belongs to an update rather than to the task itself.
+		updateId: varchar('update_id', { length: 36 }).references(() => todoUpdates.id, {
+			onDelete: 'cascade'
+		}),
 		// Object storage key (R2 or local dev fallback). Column kept as 'url' for
 		// migration-compatibility; it holds a storage key, not a public URL.
 		key: varchar('url', { length: 1024 }).notNull(),
@@ -303,7 +334,27 @@ export const attachments = mysqlTable(
 		size: int('size'),
 		createdAt: createdAt()
 	},
-	(t) => [index('attachments_todo_idx').on(t.todoId)]
+	(t) => [index('attachments_todo_idx').on(t.todoId), index('attachments_update_idx').on(t.updateId)]
+);
+
+// A task that can't start until other tasks in the same project are closed (done or
+// not doing). While any dependency is still open the task sits in its own "Waiting"
+// section of the list rather than among the open tasks.
+export const todoDependencies = mysqlTable(
+	'todo_dependencies',
+	{
+		todoId: varchar('todo_id', { length: 36 })
+			.notNull()
+			.references(() => todos.id, { onDelete: 'cascade' }),
+		dependsOnId: varchar('depends_on_id', { length: 36 })
+			.notNull()
+			.references((): AnyMySqlColumn => todos.id, { onDelete: 'cascade' }),
+		createdAt: createdAt()
+	},
+	(t) => [
+		primaryKey({ columns: [t.todoId, t.dependsOnId] }),
+		index('todo_dependencies_depends_on_idx').on(t.dependsOnId)
+	]
 );
 
 export const LINK_KINDS = ['url', 'task'] as const;
@@ -335,11 +386,6 @@ export const todoLinks = mysqlTable(
 		index('todo_links_linked_idx').on(t.linkedTodoId)
 	]
 );
-
-// Who/what made a change: a human through the app, or an AI agent through an
-// API-key-authenticated request (see server/request-context.ts).
-export const EVENT_SOURCES = ['user', 'ai'] as const;
-export type EventSource = (typeof EVENT_SOURCES)[number];
 
 // Edit history: one row per changed field. Values are stored as display text
 // (names, not ids) so entries still read correctly after a tag or category is
@@ -433,6 +479,7 @@ export const todosRelations = relations(todos, ({ one, many }) => ({
 	todoTags: many(todoTags),
 	attachments: many(attachments),
 	events: many(todoEvents),
+	updates: many(todoUpdates),
 	links: many(todoLinks, { relationName: 'todoLinks' }),
 	linkedBy: many(todoLinks, { relationName: 'linkedTodo' })
 }));

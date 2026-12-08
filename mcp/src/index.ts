@@ -1,9 +1,9 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, extname, join, resolve } from 'node:path';
 import { duet, statusOf, DuetApiError, type Todo, type Label } from './client.js';
 
 const server = new McpServer({ name: 'duet', version: '0.3.0' });
@@ -21,6 +21,8 @@ function summarize(t: Todo) {
 		category: t.category?.name ?? null,
 		tags: t.tags.map((tag) => tag.name),
 		parentId: t.parentId,
+		dependsOn: t.dependsOnIds ?? [],
+		updateCount: t.updateCount ?? 0,
 		attachmentCount: t.attachments?.length ?? 0
 	};
 }
@@ -126,7 +128,7 @@ server.registerTool(
 		inputSchema: {
 			projectId: z.string().describe('Project id, from list_projects'),
 			status: z
-				.enum(['open', 'in_progress', 'to_test', 'done', 'not_doing'])
+				.enum(['open', 'in_progress', 'to_test', 'on_hold', 'done', 'not_doing'])
 				.optional()
 				.describe('Only return tasks in this status')
 		}
@@ -266,12 +268,12 @@ server.registerTool(
 	{
 		title: 'Update a task status',
 		description:
-			'Move a task through its workflow: open, in_progress, to_test, done, or not_doing. ' +
+			'Move a task through its workflow: open, in_progress, to_test, on_hold, done, or not_doing. ' +
 			'Every change made through this tool is recorded against the task as an AI-agent edit.',
 		inputSchema: {
 			projectId: z.string(),
 			taskId: z.string(),
-			status: z.enum(['open', 'in_progress', 'to_test', 'done', 'not_doing'])
+			status: z.enum(['open', 'in_progress', 'to_test', 'on_hold', 'done', 'not_doing'])
 		}
 	},
 	async ({ projectId, taskId, status }) => {
@@ -288,8 +290,10 @@ server.registerTool(
 	{
 		title: 'Edit a task',
 		description:
-			"Update a task's title, description, urgency, size, deadline, category or tags. " +
-			'Use `tags` to replace the whole tag set, or `addTags`/`removeTags` to change it incrementally.',
+			"Update a task's title, description, urgency, size, deadline, category, tags or dependencies. " +
+			'Use `tags` to replace the whole tag set, or `addTags`/`removeTags` to change it incrementally. ' +
+			'`dependsOn` replaces the tasks (same project) this one waits on; while any is still open, the task ' +
+			'is shown in a separate "Waiting" section.',
 		inputSchema: {
 			projectId: z.string(),
 			taskId: z.string(),
@@ -304,12 +308,17 @@ server.registerTool(
 			removeTags: z
 				.array(z.string())
 				.optional()
-				.describe('Remove these tags (ids or names) from the task. The tags themselves are kept.')
+				.describe('Remove these tags (ids or names) from the task. The tags themselves are kept.'),
+			dependsOn: z
+				.array(z.string())
+				.optional()
+				.describe('Ids of tasks in the same project this one waits on (replaces the list). Pass [] to clear.')
 		}
 	},
-	async ({ projectId, taskId, category, tags, addTags, removeTags, ...fields }) => {
+	async ({ projectId, taskId, category, tags, addTags, removeTags, dependsOn, ...fields }) => {
 		try {
 			const patch: Parameters<typeof duet.updateTask>[2] = { ...fields };
+			if (dependsOn !== undefined) patch.dependsOnIds = dependsOn;
 			if (category !== undefined) {
 				patch.categoryId = category === null ? null : await duet.resolveCategoryId(projectId, category, true);
 			}
@@ -326,11 +335,113 @@ server.registerTool(
 	}
 );
 
+// Upload types by extension, for files an agent attaches from disk.
+const MIME_BY_EXT: Record<string, string> = {
+	'.png': 'image/png',
+	'.jpg': 'image/jpeg',
+	'.jpeg': 'image/jpeg',
+	'.gif': 'image/gif',
+	'.webp': 'image/webp',
+	'.pdf': 'application/pdf',
+	'.txt': 'text/plain',
+	'.log': 'text/plain',
+	'.csv': 'text/csv',
+	'.md': 'text/markdown',
+	'.json': 'application/json',
+	'.zip': 'application/zip',
+	'.mp4': 'video/mp4',
+	'.mov': 'video/quicktime',
+	'.webm': 'video/webm'
+};
+
+server.registerTool(
+	'list_task_updates',
+	{
+		title: "List a task's updates",
+		description:
+			'List the updates (progress comments) posted on a task, oldest first, with their authors and attached ' +
+			'files. Fetch an attached file with get_attachment.',
+		inputSchema: { projectId: z.string(), taskId: z.string() }
+	},
+	async ({ projectId, taskId }) => {
+		try {
+			const updates = await duet.listUpdates(projectId, taskId);
+			return text(
+				updates.map((u) => ({
+					id: u.id,
+					author: u.author ? u.author.name || u.author.email : null,
+					byAi: u.source === 'ai',
+					createdAt: u.createdAt,
+					body: u.body,
+					attachments: u.attachments.map((a) => ({ id: a.id, name: a.name, mime: a.mime, size: a.size }))
+				}))
+			);
+		} catch (e) {
+			return toolError(e);
+		}
+	}
+);
+
+server.registerTool(
+	'add_task_update',
+	{
+		title: 'Post an update on a task',
+		description:
+			'Post an update (a progress comment, markdown) on a task, e.g. what you changed or found. ' +
+			'Optionally attach local files such as screenshots by absolute path (up to 10).',
+		inputSchema: {
+			projectId: z.string(),
+			taskId: z.string(),
+			body: z.string().describe('Markdown text of the update'),
+			files: z.array(z.string()).max(10).optional().describe('Absolute paths of local files to attach')
+		}
+	},
+	async ({ projectId, taskId, body, files }) => {
+		try {
+			const uploads = await Promise.all(
+				(files ?? []).map(async (p) => ({
+					name: basename(p),
+					mime: MIME_BY_EXT[extname(p).toLowerCase()] ?? 'application/octet-stream',
+					bytes: new Uint8Array(await readFile(p))
+				}))
+			);
+			const update = await duet.postUpdate(projectId, taskId, body, uploads);
+			return text({ id: update.id, createdAt: update.createdAt, attachments: update.attachments.length });
+		} catch (e) {
+			return toolError(e);
+		}
+	}
+);
+
+server.registerTool(
+	'move_task',
+	{
+		title: 'Move a task to another project',
+		description:
+			'Move a task, with all its subtasks, to another project you can edit. It lands at the top of that ' +
+			"project's list. Categories and tags are matched by name there (created if missing); an assignee who " +
+			"isn't a member of the target is cleared; dependencies on tasks left behind are dropped.",
+		inputSchema: {
+			projectId: z.string().describe('The project the task is in now'),
+			taskId: z.string(),
+			toProjectId: z.string().describe('The project to move it to, from list_projects')
+		}
+	},
+	async ({ projectId, taskId, toProjectId }) => {
+		try {
+			const { ids } = await duet.moveTask(projectId, taskId, toProjectId);
+			return text({ moved: ids.length, taskId, projectId: toProjectId });
+		} catch (e) {
+			return toolError(e);
+		}
+	}
+);
+
 // ─── Bulk ───────────────────────────────────────────────────────────────────
 const MAX_BULK = 100;
 const urgencySchema = z.enum(['low', 'medium', 'high', 'urgent']);
 const sizeSchema = z.enum(['xs', 's', 'm', 'l', 'xl']);
-const statusSchema = z.enum(['open', 'in_progress', 'to_test', 'done', 'not_doing']);
+const statusSchema = z.enum(['open', 'in_progress', 'to_test', 'on_hold', 'done', 'not_doing']);
 
 server.registerTool(
 	'bulk_create_tasks',
@@ -431,6 +542,7 @@ server.registerTool(
 				patch.completed = false;
 				patch.inProgress = status === 'in_progress';
 				patch.toTest = status === 'to_test';
+				patch.onHold = status === 'on_hold';
 			}
 			if (category !== undefined) {
 				patch.categoryId = category === null ? null : await duet.resolveCategoryId(projectId, category, true);

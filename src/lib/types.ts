@@ -17,7 +17,8 @@ export type RowField =
 	| 'notes'
 	| 'attachments'
 	| 'excerpt'
-	| 'assignee';
+	| 'assignee'
+	| 'updates';
 
 export const URGENCIES: Urgency[] = ['low', 'medium', 'high', 'urgent'];
 export const SIZES: Size[] = ['xs', 's', 'm', 'l', 'xl'];
@@ -41,7 +42,8 @@ export const ROW_FIELD_LABELS: Record<RowField, string> = {
 	notes: 'Notes icon',
 	attachments: 'Image count',
 	excerpt: 'Notes preview',
-	assignee: 'Assignee'
+	assignee: 'Assignee',
+	updates: 'Update count'
 };
 export const ROW_FIELDS = Object.keys(ROW_FIELD_LABELS) as RowField[];
 
@@ -135,6 +137,8 @@ export interface Todo {
 	startedAt: Date | null;
 	/** Set when work is done but awaiting testing; cleared on completion. */
 	testingAt: Date | null;
+	/** Set while the task is paused; cleared on completion or when work resumes. */
+	onHoldAt: Date | null;
 	/** Last time an AI-agent (API key) request changed this task. Never cleared. */
 	aiTouchedAt: Date | null;
 	deadline: Date | null;
@@ -150,10 +154,27 @@ export interface Todo {
 	tags: Tag[];
 	attachments: Attachment[];
 	links: TodoLink[];
+	/** Tasks in the same project that must be closed before this one can start. */
+	dependsOnIds: string[];
+	/** How many updates (progress comments) have been posted on the task. */
+	updateCount: number;
+}
+
+/** A progress note on a task, like a comment, with any media posted alongside it. */
+export interface TodoUpdate {
+	id: string;
+	/** Markdown; null when the update is only files. */
+	body: string | null;
+	author: { id: string; name: string; email: string; image: string | null } | null;
+	/** Posted by a person in the app, or by an AI agent through the API. */
+	source: 'user' | 'ai';
+	createdAt: Date;
+	updatedAt: Date;
+	attachments: Attachment[];
 }
 
 /** Where a task stands, as recorded in its history. */
-export type TaskStatus = 'open' | 'in_progress' | 'to_test' | 'done' | 'not_doing';
+export type TaskStatus = 'open' | 'in_progress' | 'to_test' | 'on_hold' | 'done' | 'not_doing';
 
 /** What a history entry changed; `tag`/`image`/`link` entries are one add or removal each. */
 export type TodoField =
@@ -170,6 +191,9 @@ export type TodoField =
 	| 'tag'
 	| 'image'
 	| 'link'
+	| 'dependency'
+	| 'project'
+	| 'update'
 	| 'deleted'
 	| 'restored';
 
@@ -194,10 +218,13 @@ export function hydrateTodo(raw: Record<string, unknown>): Todo {
 		notDoing: !!raw.notDoing,
 		startedAt: d(raw.startedAt),
 		testingAt: d(raw.testingAt),
+		onHoldAt: d(raw.onHoldAt),
 		aiTouchedAt: d(raw.aiTouchedAt),
 		deadline: d(raw.deadline),
 		createdAt: d(raw.createdAt) ?? new Date(),
 		updatedAt: d(raw.updatedAt) ?? new Date(),
+		dependsOnIds: (raw.dependsOnIds as string[] | undefined) ?? [],
+		updateCount: Number(raw.updateCount ?? 0),
 		links: ((raw.links as TodoLink[] | undefined) ?? []).map((l) => ({
 			...l,
 			linkedTodo: l.linkedTodo ? { ...l.linkedTodo, deletedAt: d(l.linkedTodo.deletedAt) } : null
@@ -213,22 +240,37 @@ export function isToTest(t: Todo): boolean {
 	return !!t.testingAt && !t.completed;
 }
 
+export function isOnHold(t: Todo): boolean {
+	return !!t.onHoldAt && !t.completed;
+}
+
+/**
+ * The open tasks `t` is still waiting on: its dependencies that aren't closed yet.
+ * `byId` holds the project's live tasks; a dependency missing from it (deleted) doesn't block.
+ */
+export function openDependencies(t: Todo, byId: Map<string, Todo>): Todo[] {
+	if (t.completed || !t.dependsOnIds.length) return [];
+	return t.dependsOnIds.map((id) => byId.get(id)).filter((d): d is Todo => !!d && !d.completed);
+}
+
 /** Where a task stands right now, derived from its fields. */
 export function taskStatus(t: Todo): TaskStatus {
 	if (t.completed) return t.notDoing ? 'not_doing' : 'done';
+	if (t.onHoldAt) return 'on_hold';
 	if (t.testingAt) return 'to_test';
 	return t.startedAt ? 'in_progress' : 'open';
 }
 
-/** Display order: default, in progress, to test, done, not doing. */
-export const TASK_STATUSES: TaskStatus[] = ['open', 'in_progress', 'to_test', 'done', 'not_doing'];
+/** Display order: default, in progress, to test, on hold, done, not doing. */
+export const TASK_STATUSES: TaskStatus[] = ['open', 'in_progress', 'to_test', 'on_hold', 'done', 'not_doing'];
 
 export const TASK_STATUS_META: Record<TaskStatus, { label: string; rank: number }> = {
 	open: { label: 'To do', rank: 0 },
 	in_progress: { label: 'In progress', rank: 1 },
 	to_test: { label: 'To test', rank: 2 },
-	done: { label: 'Done', rank: 3 },
-	not_doing: { label: 'Not doing', rank: 4 }
+	on_hold: { label: 'On hold', rank: 3 },
+	done: { label: 'Done', rank: 4 },
+	not_doing: { label: 'Not doing', rank: 5 }
 };
 
 export const URGENCY_META: Record<Urgency, { label: string; color: string; rank: number }> = {

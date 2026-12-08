@@ -12,6 +12,7 @@
 	import TitleText from '#lib/components/ui/TitleText.svelte';
 	import SubtaskAdd from '#lib/components/todo/SubtaskAdd.svelte';
 	import TodoHistory from '#lib/components/todo/TodoHistory.svelte';
+	import TodoUpdates from '#lib/components/todo/TodoUpdates.svelte';
 	import { toDateInput } from '#lib/date';
 	import { Copied } from '#lib/copied.svelte';
 	import { toasts } from '#lib/components/ui/toast.svelte';
@@ -23,6 +24,9 @@
 		SIZE_META,
 		isInProgress,
 		isToTest,
+		isOnHold,
+		taskStatus,
+		TASK_STATUS_META,
 		type Todo,
 		type Tag,
 		type Category,
@@ -44,6 +48,7 @@
 		onToggle: (id: string) => void;
 		onSetInProgress: (id: string, inProgress: boolean) => void;
 		onSetTesting: (id: string, toTest: boolean) => void;
+		onSetOnHold: (id: string, onHold: boolean) => void;
 		onNotDoing: (id: string) => void;
 		onDelete: (id: string) => void;
 		/** Deleting via the keyboard shortcut always confirms, even if "don't ask again" is set. */
@@ -66,6 +71,19 @@
 		/** Tasks this one may move under (excludes itself and its subtree). */
 		parentOptions: { todo: Todo; depth: number }[];
 		onOpenTask: (id: string) => void;
+		/** Every task in the project, for picking what this one waits on. */
+		projectTasks: Todo[];
+		/** For the Updates feed: who's viewing, and whether they can delete others' updates. */
+		currentUserId?: string;
+		canManage?: boolean;
+		/** The task after an update is posted, edited or deleted (its count changes). */
+		onTodoChanged?: (raw: Record<string, unknown>) => void;
+		clientId?: string;
+		/** Name of the task's current project, for the move picker. */
+		projectName?: string;
+		/** Other projects the user can edit, to move this task to. */
+		moveTargets?: { id: string; name: string }[];
+		onMoveToProject?: (projectId: string, projectName: string) => void;
 		onAddSubtask: (title: string) => Promise<unknown>;
 		/** Focus the title field, cursor at the end, as soon as the panel opens. */
 		focusTitle?: boolean;
@@ -84,6 +102,7 @@
 		onToggle,
 		onSetInProgress,
 		onSetTesting,
+		onSetOnHold,
 		onNotDoing,
 		onDelete,
 		onDeleteKeyboard,
@@ -102,6 +121,14 @@
 		subtasks,
 		parentOptions,
 		onOpenTask,
+		projectTasks,
+		projectName,
+		currentUserId = '',
+		canManage = false,
+		onTodoChanged,
+		clientId,
+		moveTargets = [],
+		onMoveToProject,
 		onAddSubtask,
 		focusTitle = false,
 		onPrevTask,
@@ -110,6 +137,26 @@
 
 	const inProgress = $derived(isInProgress(todo));
 	const toTest = $derived(isToTest(todo));
+	const onHold = $derived(isOnHold(todo));
+
+	// ── Dependencies: tasks this one waits on ──
+	const tasksById = $derived(new Map(projectTasks.map((t) => [t.id, t])));
+	const dependencies = $derived(
+		todo.dependsOnIds.map((id) => tasksById.get(id)).filter((t): t is Todo => !!t)
+	);
+	const waitingOn = $derived(dependencies.filter((d) => !d.completed).length);
+	// Open tasks it could wait on: not itself, not already chosen. The server rejects cycles.
+	const dependencyOptions = $derived(
+		projectTasks
+			.filter((t) => t.id !== todo.id && !t.completed && !todo.dependsOnIds.includes(t.id))
+			.map((t) => ({ value: t.id, label: t.title.length > 70 ? `${t.title.slice(0, 69)}…` : t.title }))
+	);
+	function addDependency(id: string | null) {
+		if (id) onUpdate({ dependsOnIds: [...todo.dependsOnIds, id] });
+	}
+	function removeDependency(id: string) {
+		onUpdate({ dependsOnIds: todo.dependsOnIds.filter((d) => d !== id) });
+	}
 
 	const copied = new Copied<'head' | 'cta'>();
 	async function copy(button: 'head' | 'cta') {
@@ -261,6 +308,12 @@
 						onSetTesting(todo.id, !toTest);
 					}
 					return;
+				case 'h':
+					if (canEdit && !todo.completed) {
+						e.preventDefault();
+						onSetOnHold(todo.id, !onHold);
+					}
+					return;
 				case 'w':
 					if (canEdit && !todo.completed) {
 						e.preventDefault();
@@ -311,6 +364,10 @@
 				case '6':
 					e.preventDefault();
 					focusSection('jump-history');
+					return;
+				case '7':
+					e.preventDefault();
+					focusSection('jump-updates');
 					return;
 			}
 		}
@@ -503,7 +560,7 @@
 				>
 					{#if todo.notDoing}<Icon name="ban" size={13} />
 					{:else if todo.completed}<Icon name="check" size={13} strokeWidth={3} />{/if}
-					<span>{todo.notDoing ? 'Not doing' : todo.completed ? 'Completed' : 'Mark done'}</span>
+					<span>{todo.notDoing ? 'Not doing' : todo.completed ? 'Completed' : 'Done'}</span>
 				</button>
 				{#if !todo.completed}
 					<button
@@ -515,7 +572,7 @@
 						title={inProgress ? 'Stop progress' : 'Mark as in progress'}
 					>
 						<Icon name="clock" size={13} />
-						<span>{inProgress ? 'In progress' : 'Mark in progress'}</span>
+						<span>In progress</span>
 					</button>
 					<button
 						class="check testing"
@@ -526,7 +583,18 @@
 						title={toTest ? 'Clear to test' : 'Mark ready for testing'}
 					>
 						<Icon name="eye" size={13} />
-						<span>{toTest ? 'To test' : 'Mark to test'}</span>
+						<span>To test</span>
+					</button>
+					<button
+						class="check hold"
+						class:on={onHold}
+						disabled={!canEdit}
+						onclick={() => onSetOnHold(todo.id, !onHold)}
+						aria-pressed={onHold}
+						title={onHold ? 'Take off hold' : 'Put on hold'}
+					>
+						<Icon name="pause" size={13} />
+						<span>On hold</span>
 					</button>
 					<button
 						class="check"
@@ -678,6 +746,25 @@
 						onvalue={(v) => onUpdate({ size: v || null })}
 					/>
 				</label>
+
+				{#if canEdit && onMoveToProject && moveTargets.length}
+					<label class="attr">
+						<span class="attr-label"><Icon name="folder-plus" size={14} /> Project</span>
+						<Select
+							size="sm"
+							value={todo.projectId}
+							aria-label="Move to project"
+							options={[
+								{ value: todo.projectId, label: projectName ?? 'This project' },
+								...moveTargets.map((p) => ({ value: p.id, label: p.name }))
+							]}
+							onvalue={(v) => {
+								const target = moveTargets.find((p) => p.id === v);
+								if (target) onMoveToProject(target.id, target.name);
+							}}
+						/>
+					</label>
+				{/if}
 			</div>
 
 			<!-- Tags -->
@@ -747,6 +834,57 @@
 					</ul>
 					{#if canEdit}
 						<SubtaskAdd onAdd={onAddSubtask} />
+					{/if}
+				</div>
+			{/if}
+
+			<!-- Dependencies -->
+			{#if dependencies.length || canEdit}
+				<div class="section" id="jump-dependencies">
+					<div class="desc-head">
+						<span class="section-label"><Icon name="lock" size={14} /> Waiting on</span>
+						{#if dependencies.length}
+							<span class="sub-count">
+								{waitingOn ? `${waitingOn} open` : 'All closed'}
+							</span>
+						{/if}
+					</div>
+					{#if dependencies.length}
+						<ul class="sub-list">
+							{#each dependencies as dep (dep.id)}
+								<li class="sub" class:done={dep.completed}>
+									<span class="dep-status" class:closed={dep.completed}>
+										{TASK_STATUS_META[taskStatus(dep)].label}
+									</span>
+									<button class="sub-title" onclick={() => onOpenTask(dep.id)}
+										><TitleText text={dep.title} /></button
+									>
+									{#if canEdit}
+										<button
+											class="link-del"
+											onclick={() => removeDependency(dep.id)}
+											aria-label="Stop waiting on this task"
+										>
+											<Icon name="x" size={12} />
+										</button>
+									{/if}
+								</li>
+							{/each}
+						</ul>
+					{/if}
+					{#if canEdit}
+						<div class="link-task-picker">
+							<Select
+								size="sm"
+								variant="ghost"
+								value={null}
+								momentary
+								placeholder="+ Add a task this waits on"
+								aria-label="Add a task this waits on"
+								options={dependencyOptions}
+								onvalue={addDependency}
+							/>
+						</div>
 					{/if}
 				</div>
 			{/if}
@@ -973,6 +1111,8 @@
 				{/if}
 			</div>
 
+			<TodoUpdates {todo} {canEdit} {canManage} {currentUserId} {onTodoChanged} {clientId} />
+
 			<div id="jump-history"><TodoHistory {todo} /></div>
 
 			<div class="foot-meta">
@@ -1052,7 +1192,8 @@
 		color: var(--text-muted);
 	}
 	.check.progress.on,
-	.check.testing.on {
+	.check.testing.on,
+	.check.hold.on {
 		background: var(--accent-soft);
 		color: var(--accent-text);
 	}
@@ -1170,6 +1311,19 @@
 		background: var(--surface-inset);
 		border-color: var(--border-strong);
 		color: var(--text-subtle);
+	}
+	.dep-status {
+		flex-shrink: 0;
+		padding: 1px 6px;
+		border-radius: var(--radius-full);
+		background: var(--accent-soft);
+		color: var(--accent-text);
+		font-size: 11px;
+		font-weight: var(--weight-medium);
+	}
+	.dep-status.closed {
+		background: var(--surface-hover);
+		color: var(--text-faint);
 	}
 	.sub-title {
 		flex: 1;

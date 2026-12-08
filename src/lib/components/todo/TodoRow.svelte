@@ -13,6 +13,7 @@
 		SIZE_META,
 		isInProgress,
 		isToTest,
+		isOnHold,
 		type Category,
 		type Member,
 		type RowField,
@@ -28,6 +29,9 @@
 		onToggle: (id: string) => void;
 		onSetInProgress?: (id: string, inProgress: boolean) => void;
 		onSetTesting?: (id: string, toTest: boolean) => void;
+		onSetOnHold?: (id: string, onHold: boolean) => void;
+		/** How many of the task's dependencies are still open. */
+		waitingOn?: number;
 		/** Close an open task without doing it. */
 		onNotDoing?: (id: string) => void;
 		onOpen: (todo: Todo) => void;
@@ -80,6 +84,8 @@
 		onToggle,
 		onSetInProgress,
 		onSetTesting,
+		onSetOnHold,
+		waitingOn = 0,
 		onNotDoing,
 		onOpen,
 		onCopy,
@@ -142,14 +148,17 @@
 	const progress = $derived(shows('subtasks') ? subtasks.total : 0);
 	const notes = $derived(shows('notes') && !!todo.description);
 	const images = $derived(shows('attachments') ? todo.attachments.length : 0);
+	const updateCount = $derived(shows('updates') ? todo.updateCount : 0);
 	const excerpt = $derived(shows('excerpt') ? markdownExcerpt(todo.description, 400) : '');
 	const inProgress = $derived(isInProgress(todo));
 	const toTest = $derived(isToTest(todo));
+	const onHold = $derived(isOnHold(todo));
 	// Context-menu actions fan out to the whole selection when this row is part of a multi-select.
 	const bulkCount = $derived(selected && selectedTodos.length > 1 ? selectedTodos.length : 0);
 	const bulkMode = $derived(bulkCount > 0);
 	const bulkAllStarted = $derived(bulkMode && selectedTodos.every(isInProgress));
 	const bulkAllToTest = $derived(bulkMode && selectedTodos.every(isToTest));
+	const bulkAllOnHold = $derived(bulkMode && selectedTodos.every(isOnHold));
 	const bulkAllDone = $derived(bulkMode && selectedTodos.every((t) => t.completed));
 	let menuOpen = $state(false);
 
@@ -384,6 +393,7 @@
 		class:skipped={todo.notDoing}
 		class:progress={inProgress}
 		class:testing={toTest}
+		class:held={onHold}
 		disabled={!canEdit}
 		onclick={(e) => {
 			e.stopPropagation();
@@ -398,7 +408,7 @@
 		}}
 		aria-label={todo.completed ? 'Mark as not done' : 'Mark as done'}
 		aria-pressed={todo.completed}
-		title={toTest ? 'To test' : inProgress ? 'In progress' : todo.notDoing ? 'Not doing' : undefined}
+		title={onHold ? 'On hold' : toTest ? 'To test' : inProgress ? 'In progress' : todo.notDoing ? 'Not doing' : undefined}
 	>
 		{#if todo.notDoing}<Icon name="x" size={12} strokeWidth={3} />
 		{:else if todo.completed}<Icon name="check" size={13} strokeWidth={3} />{/if}
@@ -418,13 +428,21 @@
 			<span class="title"><TitleText text={todo.title} /></span>
 		</div>
 
-		{#if excerpt || inProgress || toTest || progress || category || tags.length || deadline || size || notes || images || todo.aiTouchedAt}
+		{#if excerpt || inProgress || toTest || onHold || waitingOn || progress || category || tags.length || deadline || size || notes || images || updateCount || todo.aiTouchedAt}
 			<div class="meta">
 				{#if inProgress}
 					<span class="chip started"><Icon name="clock" size={12} />In progress</span>
 				{/if}
 				{#if toTest}
 					<span class="chip testing"><Icon name="eye" size={12} />To test</span>
+				{/if}
+				{#if onHold}
+					<span class="chip held"><Icon name="pause" size={12} />On hold</span>
+				{/if}
+				{#if waitingOn}
+					<span class="chip waiting" title="Waiting on {waitingOn} open task{waitingOn === 1 ? '' : 's'}">
+						<Icon name="lock" size={12} />Waiting on {waitingOn}
+					</span>
 				{/if}
 				{#if progress}
 					<span
@@ -457,6 +475,11 @@
 				{#if images}
 					<span class="chip ghost" title="{images} image(s)">
 						<Icon name="image" size={12} />{images}
+					</span>
+				{/if}
+				{#if updateCount}
+					<span class="chip ghost" title="{updateCount} update{updateCount === 1 ? '' : 's'}">
+						<Icon name="message-square" size={12} />{updateCount}
 					</span>
 				{/if}
 				{#if todo.aiTouchedAt}
@@ -505,7 +528,7 @@
 					</button>
 					{#if menuOpen}
 						<button class="menu-scrim" aria-label="Close" onclick={closeMenu}></button>
-						<div class="menu" class:up={menuUp} bind:this={menuEl}>
+						<div class="menu" class:up={menuUp} class:calendar={submenu === 'deadline'} bind:this={menuEl}>
 							{#if bulkMode}
 								<p class="menu-bulk-note">Applies to {bulkCount} selected tasks</p>
 							{/if}
@@ -558,6 +581,19 @@
 									>
 										<Icon name="eye" size={15} />
 										{(bulkMode ? bulkAllToTest : toTest) ? 'Clear to test' : 'Mark to test'}
+									</button>
+								{/if}
+								{#if onSetOnHold && (bulkMode || !todo.completed)}
+									<button
+										class="menu-item"
+										onclick={() => {
+											menuOpen = false;
+											if (bulkMode) onBulkUpdate?.({ onHold: !bulkAllOnHold });
+											else onSetOnHold(todo.id, !onHold);
+										}}
+									>
+										<Icon name="pause" size={15} />
+										{(bulkMode ? bulkAllOnHold : onHold) ? 'Take off hold' : 'Put on hold'}
 									</button>
 								{/if}
 								{#if onNotDoing && (bulkMode ? !bulkAllDone : !todo.completed)}
@@ -741,6 +777,12 @@
 		background: conic-gradient(from 90deg, var(--accent) 270deg, transparent 270deg) content-box;
 		padding: 2px;
 	}
+	/* Paused: a hollow ring with a muted fill. */
+	.check.held {
+		border-style: dashed;
+		border-color: var(--text-faint);
+		background: var(--surface-inset);
+	}
 	.check:disabled {
 		cursor: default;
 	}
@@ -845,6 +887,11 @@
 	.chip.testing {
 		color: var(--accent-text);
 		background: var(--accent-soft);
+	}
+	.chip.held,
+	.chip.waiting {
+		color: var(--text-subtle);
+		background: var(--surface-inset);
 	}
 	.progress.complete {
 		color: var(--accent-text);
@@ -963,6 +1010,16 @@
 	.menu-list {
 		max-height: 280px;
 		overflow-y: auto;
+	}
+	/* The inline calendar needs room to lay out its grid, and should never scroll. */
+	.menu.calendar {
+		width: 260px;
+		max-width: calc(100vw - 16px);
+		overflow-x: hidden;
+	}
+	.menu.calendar .menu-list {
+		max-height: none;
+		overflow: visible;
 	}
 	.menu-check {
 		width: 14px;

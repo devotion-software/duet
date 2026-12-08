@@ -49,6 +49,8 @@
 	let mockDone = $derived(mockItems.filter((i) => i.done).length);
 </script>
 
+<svelte:head><title>Duet · Fast, beautiful multi-project todos</title></svelte:head>
+
 <div class="page" style="--accent: {heroAccent}">
 	<header class="nav">
 		<Logo size={30} />

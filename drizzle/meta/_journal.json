@@ -183,6 +183,20 @@
       "when": 1795009652539,
       "tag": "0025_even_magus",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "5",
+      "when": 1796727405724,
+      "tag": "0026_previous_miek",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "5",
+      "when": 1796728343879,
+      "tag": "0027_last_nova",
+      "breakpoints": true
     }
   ]
 }

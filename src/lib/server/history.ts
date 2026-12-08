@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { db } from './db';
-import { todos, todoTags, tags, categories, todoEvents, type EventSource } from './db/app.schema';
+import { alias } from 'drizzle-orm/mysql-core';
+import { todos, todoTags, tags, categories, todoEvents, todoDependencies, type EventSource } from './db/app.schema';
 import { user } from './db/auth.schema';
 import { newId } from './ids';
 import { isAiRequest } from './request-context';
@@ -31,6 +32,8 @@ interface Snapshot {
 	size: string | null;
 	/** tag id → name */
 	tags: Map<string, string>;
+	/** id → title of each task this one depends on */
+	deps: Map<string, string>;
 }
 
 function statusOf(t: {
@@ -38,8 +41,10 @@ function statusOf(t: {
 	notDoing: boolean;
 	startedAt: Date | null;
 	testingAt: Date | null;
+	onHoldAt: Date | null;
 }): TaskStatus {
 	if (t.completed) return t.notDoing ? 'not_doing' : 'done';
+	if (t.onHoldAt) return 'on_hold';
 	if (t.testingAt) return 'to_test';
 	return t.startedAt ? 'in_progress' : 'open';
 }
@@ -54,6 +59,7 @@ async function snapshot(conn: Conn, projectId: string): Promise<Map<string, Snap
 			notDoing: todos.notDoing,
 			startedAt: todos.startedAt,
 			testingAt: todos.testingAt,
+			onHoldAt: todos.onHoldAt,
 			parentId: todos.parentId,
 			categoryId: todos.categoryId,
 			category: categories.name,
@@ -73,6 +79,13 @@ async function snapshot(conn: Conn, projectId: string): Promise<Map<string, Snap
 		.innerJoin(tags, eq(tags.id, todoTags.tagId))
 		.innerJoin(todos, eq(todos.id, todoTags.todoId))
 		.where(and(eq(todos.projectId, projectId), isNull(todos.deletedAt)));
+	const dependsOn = alias(todos, 'depends_on');
+	const depRows = await conn
+		.select({ todoId: todoDependencies.todoId, id: dependsOn.id, title: dependsOn.title })
+		.from(todoDependencies)
+		.innerJoin(todos, eq(todos.id, todoDependencies.todoId))
+		.innerJoin(dependsOn, eq(dependsOn.id, todoDependencies.dependsOnId))
+		.where(and(eq(todos.projectId, projectId), isNull(todos.deletedAt)));
 
 	const out = new Map<string, Snapshot>();
 	for (const r of rows) {
@@ -88,10 +101,12 @@ async function snapshot(conn: Conn, projectId: string): Promise<Map<string, Snap
 			deadline: r.deadline?.toISOString() ?? null,
 			urgency: r.urgency,
 			size: r.size,
-			tags: new Map()
+			tags: new Map(),
+			deps: new Map()
 		});
 	}
 	for (const t of tagRows) out.get(t.todoId)?.tags.set(t.id, t.name);
+	for (const d of depRows) out.get(d.todoId)?.deps.set(d.id, d.title);
 	return out;
 }
 
@@ -121,6 +136,8 @@ function diff(
 	if (a.size !== b.size) push('size', a.size, b.size);
 	for (const [tagId, name] of b.tags) if (!a.tags.has(tagId)) push('tag', null, name);
 	for (const [tagId, name] of a.tags) if (!b.tags.has(tagId)) push('tag', name, null);
+	for (const [depId, title] of b.deps) if (!a.deps.has(depId)) push('dependency', null, title);
+	for (const [depId, title] of a.deps) if (!b.deps.has(depId)) push('dependency', title, null);
 	return out;
 }
 

@@ -15,6 +15,17 @@ export interface NewTodoInput {
 	urgency?: string | null;
 	size?: string | null;
 	tagIds?: string[];
+	/** Tasks in this project that must be closed before this one can start. */
+	dependsOnIds?: string[];
+}
+
+export interface ImportDefaults {
+	categoryId: string | null;
+	assigneeId: string | null;
+	deadline: string | null;
+	urgency: string | null;
+	size: string | null;
+	tagIds: string[];
 }
 
 export interface BulkPatchInput {
@@ -28,6 +39,7 @@ export interface BulkPatchInput {
 	notDoing?: boolean;
 	inProgress?: boolean;
 	toTest?: boolean;
+	onHold?: boolean;
 	addTagIds?: string[];
 	removeTagIds?: string[];
 }
@@ -151,6 +163,7 @@ export class TodosController {
 			notDoing: false,
 			startedAt: null,
 			testingAt: null,
+			onHoldAt: null,
 			aiTouchedAt: null,
 			deadline: input.deadline ? new Date(input.deadline) : null,
 			urgency: (input.urgency as Todo['urgency']) ?? null,
@@ -164,7 +177,9 @@ export class TodosController {
 			updatedAt: now,
 			tags: [],
 			attachments: [],
-			links: []
+			links: [],
+			dependsOnIds: input.dependsOnIds ?? [],
+			updateCount: 0
 		};
 		this.items.push(optimistic);
 		// An open subtask means its ancestors aren't done any more.
@@ -268,8 +283,10 @@ export class TodosController {
 		const todo = this.items.find((t) => t.id === id);
 		if (!todo) return;
 		const prev = todo.startedAt;
+		const prevHold = todo.onHoldAt;
 		const reopened = inProgress ? this.#cascadeCompleted(id, false) : [];
 		todo.startedAt = inProgress ? (prev ?? new Date()) : null;
+		if (inProgress) todo.onHoldAt = null;
 		try {
 			const res = await this.#fetch(`${this.#base()}/todos/${id}`, {
 				method: 'PATCH',
@@ -280,6 +297,7 @@ export class TodosController {
 			for (const t of (todos ?? []) as Record<string, unknown>[]) this.#replace(hydrateTodo(t));
 		} catch (e) {
 			todo.startedAt = prev;
+			todo.onHoldAt = prevHold;
 			for (const t of reopened) {
 				t.completed = true;
 				t.completedAt = new Date();
@@ -293,9 +311,13 @@ export class TodosController {
 		const todo = this.items.find((t) => t.id === id);
 		if (!todo) return;
 		const prev = todo.testingAt;
+		const prevHold = todo.onHoldAt;
 		const reopened = toTest ? this.#cascadeCompleted(id, false) : [];
 		todo.testingAt = toTest ? (prev ?? new Date()) : null;
-		if (toTest) todo.startedAt = null;
+		if (toTest) {
+			todo.startedAt = null;
+			todo.onHoldAt = null;
+		}
 		try {
 			const res = await this.#fetch(`${this.#base()}/todos/${id}`, {
 				method: 'PATCH',
@@ -306,11 +328,62 @@ export class TodosController {
 			for (const t of (todos ?? []) as Record<string, unknown>[]) this.#replace(hydrateTodo(t));
 		} catch (e) {
 			todo.testingAt = prev;
+			todo.onHoldAt = prevHold;
 			for (const t of reopened) {
 				t.completed = true;
 				t.completedAt = new Date();
 			}
 			toasts.error((e as Error).message);
+		}
+	}
+
+	/** Pause a task (or resume it); holding a done task reopens it. */
+	async setOnHold(id: string, onHold: boolean) {
+		const todo = this.items.find((t) => t.id === id);
+		if (!todo) return;
+		const prev = { onHoldAt: todo.onHoldAt, startedAt: todo.startedAt, testingAt: todo.testingAt };
+		const reopened = onHold ? this.#cascadeCompleted(id, false) : [];
+		todo.onHoldAt = onHold ? (prev.onHoldAt ?? new Date()) : null;
+		if (onHold) {
+			todo.startedAt = null;
+			todo.testingAt = null;
+		}
+		try {
+			const res = await this.#fetch(`${this.#base()}/todos/${id}`, {
+				method: 'PATCH',
+				body: JSON.stringify({ onHold })
+			});
+			const { todo: updated, todos } = await res.json();
+			if (updated) this.#replace(hydrateTodo(updated));
+			for (const t of (todos ?? []) as Record<string, unknown>[]) this.#replace(hydrateTodo(t));
+		} catch (e) {
+			Object.assign(todo, prev);
+			for (const t of reopened) {
+				t.completed = true;
+				t.completedAt = new Date();
+			}
+			toasts.error((e as Error).message);
+		}
+	}
+
+	/** Move a task and its subtasks to another project; they leave this list on success. */
+	async moveToProject(id: string, projectId: string, projectName: string): Promise<boolean> {
+		const todo = this.items.find((t) => t.id === id);
+		if (!todo) return false;
+		const gone = this.withDescendants([id]);
+		const prev = this.items;
+		this.items = this.items.filter((t) => !gone.has(t.id));
+		try {
+			await this.#fetch(`${this.#base()}/todos/${id}/move`, {
+				method: 'POST',
+				body: JSON.stringify({ projectId })
+			});
+			toasts.success(`Moved “${todo.title}” to ${projectName}`);
+			return true;
+		} catch (e) {
+			this.items = prev;
+			toasts.error((e as Error).message);
+			return false;
 		}
 	}
 
@@ -325,6 +398,7 @@ export class TodosController {
 			if (patch.urgency !== undefined) prev.urgency = (patch.urgency as Todo['urgency']) ?? null;
 			if (patch.size !== undefined) prev.size = (patch.size as Todo['size']) ?? null;
 			if (patch.parentId !== undefined) prev.parentId = patch.parentId ?? null;
+			if (patch.dependsOnIds !== undefined) prev.dependsOnIds = patch.dependsOnIds;
 		}
 		try {
 			const res = await this.#fetch(`${this.#base()}/todos/${id}`, {
@@ -508,10 +582,11 @@ export class TodosController {
 		}
 	}
 
-	async importText(text: string, groupAs: GroupAs = 'category'): Promise<number> {
+	/** `defaults` fills in whatever each imported task doesn't set itself (tags are added). */
+	async importText(text: string, groupAs: GroupAs = 'category', defaults: ImportDefaults | null = null): Promise<number> {
 		const res = await this.#fetch(`${this.#base()}/todos/import`, {
 			method: 'POST',
-			body: JSON.stringify({ text, groupAs })
+			body: JSON.stringify({ text, groupAs, defaults })
 		});
 		const { todos, count } = await res.json();
 		this.items = (todos as Record<string, unknown>[]).map(hydrateTodo);

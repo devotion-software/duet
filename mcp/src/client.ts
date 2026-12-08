@@ -51,6 +51,7 @@ export interface Todo {
 	notDoing: boolean;
 	startedAt: string | null;
 	testingAt: string | null;
+	onHoldAt?: string | null;
 	deadline: string | null;
 	urgency: string | null;
 	size: string | null;
@@ -58,6 +59,19 @@ export interface Todo {
 	category: { id: string; name: string } | null;
 	tags: { id: string; name: string }[];
 	attachments?: Attachment[];
+	/** Tasks in the same project this one waits on. */
+	dependsOnIds?: string[];
+	updateCount?: number;
+}
+
+export interface TaskUpdate {
+	id: string;
+	body: string | null;
+	author: { id: string; name: string; email: string } | null;
+	source: 'user' | 'ai';
+	createdAt: string;
+	updatedAt: string;
+	attachments: Attachment[];
 }
 
 export interface Attachment {
@@ -76,10 +90,13 @@ export interface Label {
 	usageCount?: number;
 }
 
-export type TaskStatus = 'open' | 'in_progress' | 'to_test' | 'done' | 'not_doing';
+export type TaskStatus = 'open' | 'in_progress' | 'to_test' | 'on_hold' | 'done' | 'not_doing';
 
-export function statusOf(t: Pick<Todo, 'completed' | 'notDoing' | 'startedAt' | 'testingAt'>): TaskStatus {
+export function statusOf(
+	t: Pick<Todo, 'completed' | 'notDoing' | 'startedAt' | 'testingAt' | 'onHoldAt'>
+): TaskStatus {
 	if (t.completed) return t.notDoing ? 'not_doing' : 'done';
+	if (t.onHoldAt) return 'on_hold';
 	if (t.testingAt) return 'to_test';
 	return t.startedAt ? 'in_progress' : 'open';
 }
@@ -148,6 +165,30 @@ export const duet = {
 		};
 	},
 
+	listUpdates: (projectId: string, todoId: string) =>
+		request<{ updates: TaskUpdate[] }>('GET', `/api/projects/${projectId}/todos/${todoId}/updates`).then(
+			(r) => r.updates
+		),
+
+	/** Posts an update (progress comment) on a task, with optional files sent as multipart. */
+	postUpdate: async (
+		projectId: string,
+		todoId: string,
+		body: string,
+		files: { name: string; mime: string; bytes: Uint8Array<ArrayBuffer> }[] = []
+	) => {
+		const path = `/api/projects/${projectId}/todos/${todoId}/updates`;
+		const form = new FormData();
+		form.append('body', body);
+		for (const f of files) form.append('file', new Blob([f.bytes], { type: f.mime }), f.name);
+		const res = await fetch(`${BASE_URL}${path}`, { method: 'POST', headers: { 'x-api-key': API_KEY! }, body: form });
+		if (!res.ok) {
+			const text = await res.text().catch(() => '');
+			throw new DuetApiError(res.status, `POST ${path} → ${res.status}: ${text || res.statusText}`);
+		}
+		return ((await res.json()) as { update: TaskUpdate }).update;
+	},
+
 	createTask: (
 		projectId: string,
 		input: {
@@ -174,8 +215,10 @@ export const duet = {
 			deadline: string | null;
 			inProgress: boolean;
 			toTest: boolean;
+			onHold: boolean;
 			categoryId: string | null;
 			tagIds: string[];
+			dependsOnIds: string[];
 		}>
 	) => request<{ todo: Todo }>('PATCH', `/api/projects/${projectId}/todos/${todoId}`, patch).then((r) => r.todo),
 
@@ -266,6 +309,7 @@ export const duet = {
 			notDoing: boolean;
 			inProgress: boolean;
 			toTest: boolean;
+			onHold: boolean;
 		}>
 	) =>
 		request<{ todos: Todo[] }>('PATCH', `/api/projects/${projectId}/todos/bulk`, { ids, patch }).then(
@@ -289,7 +333,14 @@ export const duet = {
 		}
 		return duet.updateTask(projectId, todoId, {
 			inProgress: status === 'in_progress',
-			toTest: status === 'to_test'
+			toTest: status === 'to_test',
+			onHold: status === 'on_hold'
 		});
-	}
+	},
+
+	/** Moves a task (with its subtasks) to another project; returns the moved ids. */
+	moveTask: (projectId: string, todoId: string, toProjectId: string) =>
+		request<{ ids: string[]; projectId: string }>('POST', `/api/projects/${projectId}/todos/${todoId}/move`, {
+			projectId: toProjectId
+		})
 };

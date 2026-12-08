@@ -9,17 +9,51 @@
 	interface Props {
 		open: boolean;
 		initialText?: string;
-		onImport: (text: string, groupAs: GroupAs) => Promise<number>;
+		/** `useDefaults`: apply the add-task bar's defaults to every imported task. */
+		onImport: (text: string, groupAs: GroupAs, useDefaults: boolean) => Promise<number>;
+		/** Keep the text as a single task: first line the title, the rest its notes. */
+		onAddAsOne?: (title: string, notes: string, useDefaults: boolean) => Promise<boolean>;
+		/** The add-task bar's active defaults, described for the user (e.g. "Urgency: High"); empty if none. */
+		defaultsSummary?: string[];
 	}
-	let { open = $bindable(), initialText = '', onImport }: Props = $props();
+	let { open = $bindable(), initialText = '', onImport, onAddAsOne, defaultsSummary = [] }: Props = $props();
 
 	let text = $state('');
 	let groupAs = $state<GroupAs>('category');
 	let busy = $state(false);
 	let fileInput = $state<HTMLInputElement>();
 
+	let useDefaults = $state(true);
+	// The first non-blank line, minus any list or checkbox marker, becomes the title.
+	const LIST_MARKER = /^\s*(?:[-*+•]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/;
+	function splitOne(raw: string): { title: string; notes: string } {
+		const lines = raw.replace(/\r\n?/g, '\n').split('\n');
+		const first = lines.findIndex((l) => l.trim());
+		if (first < 0) return { title: '', notes: '' };
+		return {
+			title: lines[first].replace(LIST_MARKER, '').trim().slice(0, 500),
+			notes: lines.slice(first + 1).join('\n').trim()
+		};
+	}
+	const asOne = $derived(splitOne(text));
+	async function addAsOne() {
+		if (!onAddAsOne || !asOne.title || busy) return;
+		busy = true;
+		try {
+			if (await onAddAsOne(asOne.title, asOne.notes, useDefaults && defaultsSummary.length > 0)) {
+				open = false;
+				text = '';
+			}
+		} finally {
+			busy = false;
+		}
+	}
+
 	$effect(() => {
-		if (open) text = initialText;
+		if (open) {
+			text = initialText;
+			useDefaults = true;
+		}
 	});
 
 	const result = $derived(parseImport(text, groupAs));
@@ -61,7 +95,7 @@
 		if (!parsed.length || busy) return;
 		busy = true;
 		try {
-			const count = await onImport(text, groupAs);
+			const count = await onImport(text, groupAs, useDefaults && defaultsSummary.length > 0);
 			toasts.success(`Imported ${count} task${count === 1 ? '' : 's'}`);
 			open = false;
 			text = '';
@@ -129,6 +163,15 @@
 				{/if}
 			</div>
 		</div>
+		{#if defaultsSummary.length}
+			<label class="use-defaults">
+				<input type="checkbox" bind:checked={useDefaults} />
+				<span>
+					Apply your new-task defaults
+					<span class="defaults-list">({defaultsSummary.join(' · ')})</span>
+				</span>
+			</label>
+		{/if}
 	</div>
 
 	{#snippet footer()}
@@ -142,6 +185,17 @@
 		<Button variant="ghost" icon="upload" onclick={() => fileInput?.click()}>Choose file…</Button>
 		<span class="spacer"></span>
 		<Button variant="ghost" onclick={() => (open = false)}>Cancel</Button>
+		{#if onAddAsOne && result.kind !== 'json'}
+			<Button
+				variant="subtle"
+				icon="plus"
+				disabled={!asOne.title || busy}
+				title={asOne.notes ? 'First line as the title, the rest as its notes' : 'Add as a single task'}
+				onclick={addAsOne}
+			>
+				Add as one task
+			</Button>
+		{/if}
 		<Button variant="primary" icon="list-plus" loading={busy} disabled={!parsed.length} onclick={run}>
 			Import {parsed.length || ''} task{parsed.length === 1 ? '' : 's'}
 		</Button>
@@ -207,6 +261,22 @@
 		font-size: var(--text-sm);
 		padding: var(--space-4);
 		justify-content: center;
+	}
+	.use-defaults {
+		grid-column: 1 / -1;
+		display: flex;
+		align-items: flex-start;
+		gap: var(--space-2);
+		font-size: var(--text-sm);
+		color: var(--text-muted);
+		cursor: pointer;
+	}
+	.use-defaults input {
+		margin-top: 3px;
+		accent-color: var(--accent);
+	}
+	.defaults-list {
+		color: var(--text-faint);
 	}
 	.grouping {
 		grid-column: 1 / -1;

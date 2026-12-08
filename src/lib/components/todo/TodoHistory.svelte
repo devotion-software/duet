@@ -71,7 +71,11 @@
 		'urgency',
 		'size',
 		'tag',
-		'image'
+		'image',
+		'link',
+		'dependency',
+		'project',
+		'update'
 	];
 	const groups = $derived.by(() => {
 		const out: {
@@ -135,6 +139,8 @@
 				if (e.to === 'not_doing') return { verb: 'closed as not doing' };
 				if (e.to === 'in_progress') return { verb: 'started work' };
 				if (e.to === 'to_test') return { verb: 'marked ready for testing' };
+				if (e.to === 'on_hold') return { verb: 'put this task on hold' };
+				if (e.from === 'on_hold') return { verb: 'took this task off hold' };
 				if (e.from === 'in_progress') return { verb: 'stopped work' };
 				if (e.from === 'to_test') return { verb: 'moved out of testing' };
 				return { verb: 'reopened this task' };
@@ -150,6 +156,12 @@
 				return { verb: 'assigned to', value: to, was: from };
 			case 'tag':
 				return to ? { verb: 'added tag', value: to } : { verb: 'removed tag', value: from };
+			case 'update':
+				return { verb: 'posted an update', value: to };
+			case 'dependency':
+				return to ? { verb: 'now waits on', value: to } : { verb: 'stopped waiting on', value: from };
+			case 'project':
+				return { verb: 'moved to project', value: to, was: from };
 			case 'image':
 				return to ? { verb: 'added image', value: to } : { verb: 'removed image', value: from };
 			default: {

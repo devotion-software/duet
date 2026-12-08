@@ -29,7 +29,15 @@
 	import { sanitizeColor, sanitizeGradient } from '#lib/color';
 	import { fontStyle, googleFontsHref } from '#lib/font';
 	import { formatTodosAsChecklist, formatTodosAsJson } from '#lib/todoFormat';
-	import { PROJECT_STATUSES, type Member, type Role, type RowField, type ProjectStatus } from '#lib/types';
+	import {
+		PROJECT_STATUSES,
+		hydrateTodo,
+		type Member,
+		type Role,
+		type RowField,
+		type ProjectStatus,
+		type Todo
+	} from '#lib/types';
 
 	let { data, children } = $props();
 
@@ -215,7 +223,8 @@
 	let settingsProject = $state<ProjectFull | null>(null);
 	let membersOpen = $state(false);
 	let membersFor = $state<string | null>(null);
-	let membersData = $state<{ members: Member[]; invites: Invite[] } | null>(null);
+	// The dialog's per-member assigned/done counts come from the project's tasks.
+	let membersData = $state<{ members: Member[]; invites: Invite[]; todos: Todo[] } | null>(null);
 	let secretsOpen = $state(false);
 	let secretsFor = $state<string | null>(null);
 	let tagsCategoriesOpen = $state(false);
@@ -268,7 +277,11 @@
 
 	async function loadMembers(id: string) {
 		try {
-			membersData = await api(`/api/projects/${id}/members`, 'GET');
+			const [m, t] = await Promise.all([
+				api(`/api/projects/${id}/members`, 'GET'),
+				api(`/api/projects/${id}/todos`, 'GET')
+			]);
+			membersData = { ...m, todos: (t.todos as Record<string, unknown>[]).map(hydrateTodo) };
 		} catch (e) {
 			toasts.error((e as Error).message);
 		}
@@ -849,6 +862,7 @@
 	projectId={membersFor ?? ''}
 	members={membersData?.members ?? []}
 	invites={membersData?.invites ?? []}
+	todos={membersData?.todos ?? []}
 	currentUserId={data.user.id}
 	canManage={!!membersFor && projectById.get(membersFor)?.role === 'owner'}
 	onChanged={() => membersFor && loadMembers(membersFor)}

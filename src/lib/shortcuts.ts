@@ -77,6 +77,7 @@ export const SHORTCUTS: { title: string; items: { keys: string[]; label: string 
 			{ keys: ['d'], label: 'Mark done / reopen' },
 			{ keys: ['p'], label: 'Toggle in progress' },
 			{ keys: ['t'], label: 'Toggle to test' },
+			{ keys: ['h'], label: 'Toggle on hold' },
 			{ keys: ['w'], label: "Mark as not doing (won't do)" },
 			{ keys: ['Shift', 'd'], label: 'Duplicate task' },
 			{ keys: ['c'], label: 'Copy title' },
@@ -88,6 +89,7 @@ export const SHORTCUTS: { title: string; items: { keys: string[]; label: string 
 			{ keys: ['4'], label: 'Jump to links' },
 			{ keys: ['5'], label: 'Jump to notes' },
 			{ keys: ['6'], label: 'Jump to history' },
+			{ keys: ['7'], label: 'Jump to updates' },
 			{ keys: ['⌘', 'Enter'], label: 'Save and close details' },
 			{ keys: ['Esc'], label: 'Close details' }
 		]

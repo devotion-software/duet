@@ -7,7 +7,9 @@ import {
 	todoBelongsToProject,
 	validateParent,
 	validateRefs,
-	ParentError
+	validateDependencies,
+	ParentError,
+	DependencyError
 } from '#lib/server/todos';
 import { publish } from '#lib/server/realtime';
 import { URGENCIES, SIZES, type Urgency, type Size } from '#lib/server/db/app.schema';
@@ -47,6 +49,16 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 		}
 	}
 
+	let dependsOnIds: string[] = [];
+	if ('dependsOnIds' in body) {
+		try {
+			dependsOnIds = await validateDependencies(params.projectId, params.todoId, body.dependsOnIds);
+		} catch (e) {
+			if (e instanceof DependencyError) throw error(400, e.message);
+			throw e;
+		}
+	}
+
 	const affected = await updateTodo(params.projectId, params.todoId, {
 		...('parentId' in body ? { parentId } : {}),
 		...('title' in body ? { title: String(body.title) } : {}),
@@ -58,7 +70,9 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 		...('size' in body ? { size: asEnum<Size>(body.size, SIZES) } : {}),
 		...('tagIds' in body ? { tagIds: refs.tagIds } : {}),
 		...('inProgress' in body ? { inProgress: !!body.inProgress } : {}),
-		...('toTest' in body ? { toTest: !!body.toTest } : {})
+		...('toTest' in body ? { toTest: !!body.toTest } : {}),
+		...('onHold' in body ? { onHold: !!body.onHold } : {}),
+		...('dependsOnIds' in body ? { dependsOnIds } : {})
 	}, userId);
 
 	const all = await listTodos(params.projectId);
