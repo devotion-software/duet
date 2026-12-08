@@ -1,13 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
-	<defs>
-		<linearGradient id="d" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-			<stop stop-color="#fff" stop-opacity=".5" />
-			<stop offset="1" stop-color="#fff" stop-opacity="0" />
-		</linearGradient>
-	</defs>
-	<rect x="1" y="1" width="30" height="30" rx="9" fill="#6366f1" />
-	<rect x="1" y="1" width="30" height="30" rx="9" fill="url(#d)" fill-opacity=".35" />
-	<path d="M8 16.5l3.2 3.2L18 13" fill="none" stroke="#fff" stroke-width="2.6"
-		stroke-linecap="round" stroke-linejoin="round" />
-	<circle cx="22.5" cy="11" r="2.1" fill="#fff" fill-opacity=".9" />
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
+	<title>Duet</title>
+	<style>
+		.bg { fill: #E1F3EC; }
+		.ring { stroke: #1F8A69; }
+		.heart { fill: #E0445A; stroke: #E1F3EC; }
+		.check { stroke: #1F8A69; }
+		@media (prefers-color-scheme: dark) {
+			.bg { fill: #1E1B2E; }
+			.ring { stroke: #3DBB93; }
+			.heart { fill: #FFFFFF; stroke: #1E1B2E; }
+			.check { stroke: #FFFFFF; }
+		}
+	</style>
+	<rect class="bg" width="120" height="120" rx="28" />
+	<circle class="ring" cx="60" cy="66" r="28" fill="none" stroke-width="8" />
+	<path class="heart" transform="translate(45.3 20.4) scale(1.222)" d="M12 21C4 15.5 1 11 3 7C4.6 3.8 9 3.4 12 7C15 3.4 19.4 3.8 21 7C23 11 20 15.5 12 21Z" stroke-width="3.3" paint-order="stroke" />
+	<g class="check" fill="none" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+		<path d="M44 67L51 74L63 62" />
+		<path d="M57 68L63 74L76 61" />
+	</g>
 </svg>
