@@ -1,6 +1,6 @@
 <script lang="ts">
-	import markLight from '$lib/assets/duet-light.svg';
-	import markDark from '$lib/assets/duet-dark.svg';
+	import markLight from '#lib/assets/duet-light.svg';
+	import markDark from '#lib/assets/duet-dark.svg';
 
 	interface Props {
 		size?: number;
