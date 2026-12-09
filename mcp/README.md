@@ -43,17 +43,18 @@ an agent.
 | --- | --- |
 | `list_projects` | Projects the key's owner is a member of |
 | `list_tasks` | Tasks in a project, optionally filtered by status |
+| `list_members` | A project's members (including the AI member, if enabled): who tasks can be assigned to |
 | `get_task` | One task's full details, including its attachments |
 | `get_attachment` | One attachment: images (PNG/JPEG/GIF/WebP, up to 5MB) come back viewable and text/CSV/Markdown as text; any other file is saved locally and its path returned |
 | `download_task_attachments` | Save every attachment on a task, of any type, to a local folder and return the paths |
-| `create_task` | Create a task or subtask, optionally with urgency, size, deadline, category and tags |
+| `create_task` | Create a task or subtask, optionally with urgency, size, deadline, category, assignee and tags |
 | `update_task_status` | Move a task between open/in_progress/to_test/on_hold/done/not_doing |
-| `update_task` | Edit title/description/urgency/size/deadline/category, replace (`tags`), add (`addTags`) or remove (`removeTags`) tags, and set the tasks it waits on (`dependsOn`) |
+| `update_task` | Edit title/description/urgency/size/deadline/category/assignee, replace (`tags`), add (`addTags`) or remove (`removeTags`) tags, and set the tasks it waits on (`dependsOn`) |
 | `move_task` | Move a task, with its subtasks, to another project |
 | `list_task_updates` | Read a task's updates (progress comments) and their attached files |
 | `add_task_update` | Post an update on a task, optionally attaching local files |
 | `bulk_create_tasks` | Create up to 100 tasks atomically in one request, with subtasks nested via `parentIndex` |
-| `bulk_update_tasks` | Apply the same status/urgency/size/deadline/category/tag changes to many tasks at once (atomic) |
+| `bulk_update_tasks` | Apply the same status/urgency/size/deadline/category/assignee/tag changes to many tasks at once (atomic) |
 | `list_tags` / `list_categories` | Tags or categories defined in a project, with usage counts |
 | `create_tag` / `create_category` | Create one (returns the existing one if the name is taken) |
 | `update_tag` / `update_category` | Rename and/or recolour |
@@ -61,3 +62,7 @@ an agent.
 
 Tags and categories can be referred to by id or by name (case-insensitive).
 When assigning them to a task, unknown names are created automatically.
+
+Assignees can be given by member id, email or name (case-insensitive); the AI member is called `AI`.
+They must already be project members, so an unknown or ambiguous name is an error rather than a silent no-op.
+Pass `null` to unassign.

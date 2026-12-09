@@ -98,6 +98,14 @@ export interface Label {
 	usageCount?: number;
 }
 
+export interface Member {
+	userId: string;
+	name: string;
+	email: string;
+	role: string;
+	isAi: boolean;
+}
+
 export type TaskStatus = 'open' | 'in_progress' | 'to_test' | 'on_hold' | 'done' | 'not_doing';
 
 export function statusOf(
@@ -214,6 +222,7 @@ export const duet = {
 			size?: string;
 			deadline?: string | null;
 			categoryId?: string | null;
+			assigneeId?: string | null;
 			tagIds?: string[];
 		}
 	) =>
@@ -232,6 +241,7 @@ export const duet = {
 			toTest: boolean;
 			onHold: boolean;
 			categoryId: string | null;
+			assigneeId: string | null;
 			tagIds: string[];
 			dependsOnIds: string[];
 		}>
@@ -292,6 +302,43 @@ export const duet = {
 	resolveCategoryId: async (projectId: string, ref: string, create = false) =>
 		(await duet.resolveCategoryMap(projectId, [ref], create)).get(ref)!,
 
+	listMembers: (projectId: string) =>
+		request<{ members: Member[] }>('GET', `/api/projects/${projectId}/members`).then((r) => r.members),
+
+	/**
+	 * Maps each assignee ref (member id, email or name, case-insensitive) to a user id.
+	 * Throws for anyone who isn't a member, or a name two members share: the API would
+	 * otherwise quietly leave the task unassigned.
+	 */
+	resolveAssigneeMap: async (projectId: string, refs: string[]) => {
+		const out = new Map<string, string>();
+		if (!refs.length) return out;
+		const members = await duet.listMembers(projectId);
+		for (const ref of refs) {
+			if (out.has(ref)) continue;
+			const key = ref.trim().toLowerCase();
+			const byId = members.find((m) => m.userId === ref);
+			const matches = byId
+				? [byId]
+				: members.filter((m) => m.email.toLowerCase() === key || m.name.toLowerCase() === key);
+			if (matches.length > 1) {
+				throw new DuetApiError(
+					400,
+					`"${ref}" matches ${matches.length} members (${matches.map((m) => m.email).join(', ')}); use an email or id`
+				);
+			}
+			if (!matches.length) {
+				const ai = /^(ai|claude)$/.test(key) ? ' The AI member may not be enabled for this project yet.' : '';
+				throw new DuetApiError(404, `"${ref}" is not a member of project ${projectId}.${ai} See list_members.`);
+			}
+			out.set(ref, matches[0].userId);
+		}
+		return out;
+	},
+
+	resolveAssigneeId: async (projectId: string, ref: string) =>
+		(await duet.resolveAssigneeMap(projectId, [ref])).get(ref)!,
+
 	/** Creates many tasks atomically (all or nothing). Returns them in input order. */
 	bulkCreateTasks: (
 		projectId: string,
@@ -304,6 +351,7 @@ export const duet = {
 			size?: string;
 			deadline?: string;
 			categoryId?: string;
+			assigneeId?: string;
 			tagIds?: string[];
 		}[]
 	) =>
@@ -318,6 +366,7 @@ export const duet = {
 			size: string | null;
 			deadline: string | null;
 			categoryId: string | null;
+			assigneeId: string | null;
 			addTagIds: string[];
 			removeTagIds: string[];
 			completed: boolean;

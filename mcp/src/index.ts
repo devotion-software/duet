@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { basename, extname, join, resolve } from 'node:path';
 import { duet, statusOf, DuetApiError, type Todo, type Label, type TaskUpdate, type Attachment } from './client.js';
 
-const server = new McpServer({ name: 'duet', version: '0.3.0' });
+const server = new McpServer({ name: 'duet', version: '0.4.0' });
 
 function attachmentSummary(a: Attachment) {
 	return { id: a.id, name: a.name, mime: a.mime, size: a.size };
@@ -88,6 +88,14 @@ const categoryRef = z
 	.optional()
 	.describe('Category id or name (created if it does not exist), or null to clear');
 
+const assigneeRef = z
+	.string()
+	.nullable()
+	.optional()
+	.describe(
+		'Member to assign: their id, email or name (see list_members; the AI member is named "AI"), or null to unassign'
+	);
+
 const tagRefs = (what: string) =>
 	z.array(z.string()).optional().describe(`${what} Tag ids or names; unknown names are created.`);
 
@@ -164,6 +172,26 @@ server.registerTool(
 			const todos = await duet.listTasks(projectId);
 			const filtered = status ? todos.filter((t) => statusOf(t) === status) : todos;
 			return text(filtered.map(summarize));
+		} catch (e) {
+			return toolError(e);
+		}
+	}
+);
+
+server.registerTool(
+	'list_members',
+	{
+		title: 'List project members',
+		description:
+			'List the members of a Duet project: the people (and the AI member, if enabled) a task can be assigned to.',
+		inputSchema: { projectId: z.string() }
+	},
+	async ({ projectId }) => {
+		try {
+			const members = await duet.listMembers(projectId);
+			return text(
+				members.map((m) => ({ id: m.userId, name: m.name, email: m.isAi ? null : m.email, role: m.role, isAi: m.isAi }))
+			);
 		} catch (e) {
 			return toolError(e);
 		}
@@ -287,15 +315,17 @@ server.registerTool(
 			size: z.enum(['xs', 's', 'm', 'l', 'xl']).optional(),
 			deadline: z.string().optional().describe('ISO date'),
 			category: categoryRef,
+			assignee: assigneeRef,
 			tags: tagRefs('Tags to apply.')
 		}
 	},
-	async ({ projectId, category, tags, ...fields }) => {
+	async ({ projectId, category, assignee, tags, ...fields }) => {
 		try {
 			const categoryId = category ? await duet.resolveCategoryId(projectId, category, true) : null;
+			const assigneeId = assignee ? await duet.resolveAssigneeId(projectId, assignee) : null;
 			const tagIds = tags?.length ? await duet.resolveTagIds(projectId, tags, true) : [];
 			return text(
-				summarize(await duet.createTask(projectId, { ...fields, categoryId, tagIds }))
+				summarize(await duet.createTask(projectId, { ...fields, categoryId, assigneeId, tagIds }))
 			);
 		} catch (e) {
 			return toolError(e);
@@ -330,7 +360,7 @@ server.registerTool(
 	{
 		title: 'Edit a task',
 		description:
-			"Update a task's title, description, urgency, size, deadline, category, tags or dependencies. " +
+			"Update a task's title, description, urgency, size, deadline, category, assignee, tags or dependencies. " +
 			'Use `tags` to replace the whole tag set, or `addTags`/`removeTags` to change it incrementally. ' +
 			'`dependsOn` replaces the tasks this one waits on, from this project or any other you belong to; while ' +
 			'any is still open, the task is shown in a separate "Waiting" section. Tasks may not wait on each other in a loop.',
@@ -343,6 +373,7 @@ server.registerTool(
 			size: z.enum(['xs', 's', 'm', 'l', 'xl']).optional(),
 			deadline: z.string().nullable().optional().describe('ISO date, or null to clear'),
 			category: categoryRef,
+			assignee: assigneeRef,
 			tags: tagRefs('Replace all tags on the task with these. Pass [] to clear.'),
 			addTags: tagRefs('Add these tags to the task.'),
 			removeTags: z
@@ -355,10 +386,13 @@ server.registerTool(
 				.describe('Ids of tasks (any of your projects) this one waits on (replaces the list). Pass [] to clear.')
 		}
 	},
-	async ({ projectId, taskId, category, tags, addTags, removeTags, dependsOn, ...fields }) => {
+	async ({ projectId, taskId, category, assignee, tags, addTags, removeTags, dependsOn, ...fields }) => {
 		try {
 			const patch: Parameters<typeof duet.updateTask>[2] = { ...fields };
 			if (dependsOn !== undefined) patch.dependsOnIds = dependsOn;
+			if (assignee !== undefined) {
+				patch.assigneeId = assignee === null ? null : await duet.resolveAssigneeId(projectId, assignee);
+			}
 			if (category !== undefined) {
 				patch.categoryId = category === null ? null : await duet.resolveCategoryId(projectId, category, true);
 			}
@@ -483,7 +517,8 @@ server.registerTool(
 		description:
 			`Create up to ${MAX_BULK} tasks in one call, in the order given. A task can be made a subtask of an ` +
 			'existing task (parentId) or of an earlier task in the same call (parentIndex). Tags and categories ' +
-			'are matched by id or name; unknown names are created. All or nothing: if any task is invalid, none are created.',
+			'are matched by id or name; unknown names are created. Assignees must be project members. ' +
+			'All or nothing: if any task is invalid, none are created.',
 		inputSchema: {
 			projectId: z.string(),
 			tasks: z
@@ -502,6 +537,7 @@ server.registerTool(
 						size: sizeSchema.optional(),
 						deadline: z.string().optional().describe('ISO date'),
 						category: z.string().optional().describe('Category id or name'),
+						assignee: z.string().optional().describe('Member id, email or name to assign'),
 						tags: z.array(z.string()).optional().describe('Tag ids or names')
 					})
 				)
@@ -524,11 +560,16 @@ server.registerTool(
 				tasks.flatMap((t) => (t.category ? [t.category] : [])),
 				true
 			);
+			const assigneeIds = await duet.resolveAssigneeMap(
+				projectId,
+				tasks.flatMap((t) => (t.assignee ? [t.assignee] : []))
+			);
 			const { todos, reopened } = await duet.bulkCreateTasks(
 				projectId,
-				tasks.map(({ category, tags, ...t }) => ({
+				tasks.map(({ category, assignee, tags, ...t }) => ({
 					...t,
 					categoryId: category ? categoryIds.get(category) : undefined,
+					assigneeId: assignee ? assigneeIds.get(assignee) : undefined,
 					tagIds: [...new Set((tags ?? []).map((n) => tagIds.get(n)!))]
 				}))
 			);
@@ -547,7 +588,7 @@ server.registerTool(
 	{
 		title: 'Update many tasks',
 		description:
-			'Apply the same changes to many tasks at once, atomically: status, urgency, size, deadline, category, ' +
+			'Apply the same changes to many tasks at once, atomically: status, urgency, size, deadline, category, assignee, ' +
 			'and adding/removing tags. To give tasks different titles or descriptions, use update_task per task. ' +
 			'Returns every task touched, including parents reopened as a side effect.',
 		inputSchema: {
@@ -558,6 +599,7 @@ server.registerTool(
 			size: sizeSchema.nullable().optional().describe('null to clear'),
 			deadline: z.string().nullable().optional().describe('ISO date, or null to clear'),
 			category: categoryRef,
+			assignee: assigneeRef,
 			addTags: tagRefs('Add these tags to every task.'),
 			removeTags: z
 				.array(z.string())
@@ -565,7 +607,7 @@ server.registerTool(
 				.describe('Remove these tags (ids or names) from every task. The tags themselves are kept.')
 		}
 	},
-	async ({ projectId, taskIds, status, category, addTags, removeTags, ...fields }) => {
+	async ({ projectId, taskIds, status, category, assignee, addTags, removeTags, ...fields }) => {
 		try {
 			const patch: Parameters<typeof duet.bulkUpdateTasks>[2] = { ...fields };
 			if (status === 'done' || status === 'not_doing') {
@@ -579,6 +621,9 @@ server.registerTool(
 			}
 			if (category !== undefined) {
 				patch.categoryId = category === null ? null : await duet.resolveCategoryId(projectId, category, true);
+			}
+			if (assignee !== undefined) {
+				patch.assigneeId = assignee === null ? null : await duet.resolveAssigneeId(projectId, assignee);
 			}
 			if (addTags?.length) patch.addTagIds = await duet.resolveTagIds(projectId, addTags, true);
 			if (removeTags?.length) {
