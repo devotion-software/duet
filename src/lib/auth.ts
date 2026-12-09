@@ -8,6 +8,11 @@ import { db } from './server/db';
 import * as schema from './server/db/schema';
 import { sendOtpEmail } from './server/email';
 
+// Passkeys are bound to this URL's hostname, so a wrong fallback in production
+// makes every passkey fail with a misleading "Auth cancelled". Refuse to start.
+if (!process.env.BETTER_AUTH_URL && process.env.NODE_ENV === 'production') {
+	throw new Error('BETTER_AUTH_URL is not set. Set it to the site URL, e.g. https://duet.devotion.software.');
+}
 const baseURL = process.env.BETTER_AUTH_URL ?? 'http://localhost:5173';
 const rpID = new URL(baseURL).hostname;
 
