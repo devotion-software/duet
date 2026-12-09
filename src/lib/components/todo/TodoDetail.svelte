@@ -398,11 +398,11 @@
 					return;
 				case '2':
 					e.preventDefault();
-					focusSection('jump-subtasks');
+					focusSection('jump-attachments');
 					return;
 				case '3':
 					e.preventDefault();
-					focusSection('jump-attachments');
+					focusSection('jump-subtasks');
 					return;
 				case '4':
 					e.preventDefault();
@@ -886,6 +886,95 @@
 				</div>
 			</div>
 
+			<!-- Attachments -->
+			<div class="section" id="jump-attachments">
+				<div class="desc-head">
+					<span class="section-label"><Icon name="image" size={14} /> Attachments</span>
+					{#if canEdit && uploading}<Spinner size={13} />{/if}
+				</div>
+
+				{#if todo.attachments.length}
+					<div class="img-grid">
+						{#each todo.attachments as att (att.id)}
+							{@const isImage = !!att.mime?.startsWith('image/')}
+							{@const isVideo = !!att.mime?.startsWith('video/')}
+							<div class="thumb">
+								{#if isImage}
+									<button
+										class="thumb-open"
+										onclick={() => (viewing = viewerIndex(att))}
+										aria-label="View image"
+									>
+										<img src={att.url} alt={att.name ?? 'attachment'} loading="lazy" />
+									</button>
+								{:else if isVideo}
+									<button
+										class="thumb-open file video"
+										onclick={() => (viewingDoc = att)}
+										aria-label="Play video"
+									>
+										<Icon name="play" size={22} />
+										<span class="file-name" title={att.name}>{att.name}</span>
+									</button>
+								{:else}
+									<button class="thumb-open file" onclick={() => (viewingDoc = att)}>
+										<Icon name="file" size={22} />
+										<span class="file-name" title={att.name}>{att.name}</span>
+									</button>
+								{/if}
+								{#if canEdit}
+									<button
+										class="thumb-del"
+										onclick={() => onRemoveAttachment(att.id)}
+										aria-label="Remove attachment"
+									>
+										<Icon name="x" size={12} />
+									</button>
+								{/if}
+							</div>
+						{/each}
+					</div>
+					<ImageViewer images={viewerImages} bind:index={viewing} />
+					<DocumentViewer
+						doc={viewingDoc && { src: viewingDoc.url, name: viewingDoc.name, mime: viewingDoc.mime }}
+						onClose={() => (viewingDoc = null)}
+					/>
+				{/if}
+
+				{#if canEdit}
+					<div
+						class="dropzone"
+						class:dragging
+						role="button"
+						tabindex="0"
+						onclick={() => fileInput?.click()}
+						onkeydown={(e) => {
+							if (e.key === 'Enter' || e.key === ' ') {
+								e.preventDefault();
+								fileInput?.click();
+							}
+						}}
+						ondragover={(e) => {
+							e.preventDefault();
+							dragging = true;
+						}}
+						ondragleave={() => (dragging = false)}
+						ondrop={onDrop}
+					>
+						<input
+							bind:this={fileInput}
+							type="file"
+							multiple
+							onchange={onFileInput}
+							onclick={(e) => e.stopPropagation()}
+							hidden
+						/>
+						<Icon name="upload" size={16} />
+						<span>Drag &amp; drop, paste, or click to upload</span>
+					</div>
+				{/if}
+			</div>
+
 			<!-- Subtasks -->
 			{#if subtasks.length || canEdit}
 				<div class="section" id="jump-subtasks">
@@ -984,95 +1073,6 @@
 					{/if}
 				</div>
 			{/if}
-
-			<!-- Attachments -->
-			<div class="section" id="jump-attachments">
-				<div class="desc-head">
-					<span class="section-label"><Icon name="image" size={14} /> Attachments</span>
-					{#if canEdit && uploading}<Spinner size={13} />{/if}
-				</div>
-
-				{#if todo.attachments.length}
-					<div class="img-grid">
-						{#each todo.attachments as att (att.id)}
-							{@const isImage = !!att.mime?.startsWith('image/')}
-							{@const isVideo = !!att.mime?.startsWith('video/')}
-							<div class="thumb">
-								{#if isImage}
-									<button
-										class="thumb-open"
-										onclick={() => (viewing = viewerIndex(att))}
-										aria-label="View image"
-									>
-										<img src={att.url} alt={att.name ?? 'attachment'} loading="lazy" />
-									</button>
-								{:else if isVideo}
-									<button
-										class="thumb-open file video"
-										onclick={() => (viewingDoc = att)}
-										aria-label="Play video"
-									>
-										<Icon name="play" size={22} />
-										<span class="file-name" title={att.name}>{att.name}</span>
-									</button>
-								{:else}
-									<button class="thumb-open file" onclick={() => (viewingDoc = att)}>
-										<Icon name="file" size={22} />
-										<span class="file-name" title={att.name}>{att.name}</span>
-									</button>
-								{/if}
-								{#if canEdit}
-									<button
-										class="thumb-del"
-										onclick={() => onRemoveAttachment(att.id)}
-										aria-label="Remove attachment"
-									>
-										<Icon name="x" size={12} />
-									</button>
-								{/if}
-							</div>
-						{/each}
-					</div>
-					<ImageViewer images={viewerImages} bind:index={viewing} />
-					<DocumentViewer
-						doc={viewingDoc && { src: viewingDoc.url, name: viewingDoc.name, mime: viewingDoc.mime }}
-						onClose={() => (viewingDoc = null)}
-					/>
-				{/if}
-
-				{#if canEdit}
-					<div
-						class="dropzone"
-						class:dragging
-						role="button"
-						tabindex="0"
-						onclick={() => fileInput?.click()}
-						onkeydown={(e) => {
-							if (e.key === 'Enter' || e.key === ' ') {
-								e.preventDefault();
-								fileInput?.click();
-							}
-						}}
-						ondragover={(e) => {
-							e.preventDefault();
-							dragging = true;
-						}}
-						ondragleave={() => (dragging = false)}
-						ondrop={onDrop}
-					>
-						<input
-							bind:this={fileInput}
-							type="file"
-							multiple
-							onchange={onFileInput}
-							onclick={(e) => e.stopPropagation()}
-							hidden
-						/>
-						<Icon name="upload" size={16} />
-						<span>Drag &amp; drop, paste, or click to upload</span>
-					</div>
-				{/if}
-			</div>
 
 			<!-- Links -->
 			<div class="section" id="jump-links">
