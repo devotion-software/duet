@@ -6,7 +6,13 @@ WORKDIR /app
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
 COPY . .
-RUN bun run build
+# The build loads the server code to analyse routes, and that code refuses to
+# load without DATABASE_URL and a non-default BETTER_AUTH_SECRET. It never
+# connects or signs anything, and every env var is read at runtime, so
+# placeholders are enough: no real config needs to reach the build.
+RUN DATABASE_URL=mysql://build:build@127.0.0.1:1/build \
+	BETTER_AUTH_SECRET=build-time-placeholder-not-used-at-runtime \
+	bun run build
 
 # ── deps: production-only node_modules for the externalised runtime imports ──
 # (adapter-node bundles app code but leaves mysql2 / drizzle-orm / better-auth
