@@ -18,7 +18,7 @@ export interface ImportItem {
 	size?: Size | null;
 	category?: ImportRef | null;
 	tags?: ImportRef[];
-	assigneeId?: string | null;
+	assigneeIds?: string[];
 	/** Index (in the same list) of this item's parent task. */
 	parentIndex?: number | null;
 }
@@ -95,7 +95,10 @@ export function parseExportJson(text: string): ImportItem[] | null {
 			tags: Array.isArray(t.tags)
 				? t.tags.map((x) => ref(x, 60)).filter((x): x is ImportRef => !!x)
 				: [],
-			assigneeId: str(t.assigneeId, 36)
+			// Older exports carry a single assigneeId.
+			assigneeIds: (Array.isArray(t.assigneeIds) ? t.assigneeIds : [t.assigneeId])
+				.map((x) => str(x, 36))
+				.filter((x): x is string => !!x)
 		});
 		exportIds.push(str(t.id, 64));
 		parentIds.push(str(t.parentId, 64));

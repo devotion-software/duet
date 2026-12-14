@@ -1,6 +1,6 @@
 import { json, error } from '@sveltejs/kit';
 import { requireMember } from '#lib/server/guard';
-import { createTodo, listTodos, validateParent, validateRefs, ParentError } from '#lib/server/todos';
+import { createTodo, listTodos, readAssigneeIds, validateParent, validateRefs, ParentError } from '#lib/server/todos';
 import { publish } from '#lib/server/realtime';
 import { URGENCIES, SIZES, type Urgency, type Size } from '#lib/server/db/app.schema';
 import type { RequestHandler } from './$types';
@@ -28,7 +28,7 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 
 	const refs = await validateRefs(params.projectId, {
 		categoryId: body.categoryId ?? null,
-		assigneeId: body.assigneeId ?? null,
+		assigneeIds: readAssigneeIds(body) ?? [],
 		tagIds: Array.isArray(body.tagIds) ? body.tagIds : []
 	});
 

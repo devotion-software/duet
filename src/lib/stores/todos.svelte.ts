@@ -10,7 +10,7 @@ export interface NewTodoInput {
 	parentId?: string | null;
 	description?: string | null;
 	categoryId?: string | null;
-	assigneeId?: string | null;
+	assigneeIds?: string[];
 	deadline?: string | null;
 	urgency?: string | null;
 	size?: string | null;
@@ -21,7 +21,7 @@ export interface NewTodoInput {
 
 export interface ImportDefaults {
 	categoryId: string | null;
-	assigneeId: string | null;
+	assigneeIds: string[];
 	deadline: string | null;
 	urgency: string | null;
 	size: string | null;
@@ -30,7 +30,10 @@ export interface ImportDefaults {
 
 export interface BulkPatchInput {
 	categoryId?: string | null;
-	assigneeId?: string | null;
+	/** Replaces each task's assignees; the add/remove lists adjust them instead. */
+	assigneeIds?: string[];
+	addAssigneeIds?: string[];
+	removeAssigneeIds?: string[];
 	deadline?: string | null;
 	urgency?: string | null;
 	size?: string | null;
@@ -180,8 +183,8 @@ export class TodosController {
 			sortOrder,
 			categoryId: input.categoryId ?? null,
 			category: null,
-			assigneeId: input.assigneeId ?? null,
-			assignee: null,
+			assigneeIds: input.assigneeIds ?? [],
+			assignees: [],
 			createdAt: now,
 			updatedAt: now,
 			tags: [],
@@ -225,7 +228,7 @@ export class TodosController {
 			parentId: todo.parentId,
 			description: todo.description,
 			categoryId: todo.categoryId,
-			assigneeId: todo.assigneeId,
+			assigneeIds: todo.assigneeIds,
 			deadline: todo.deadline ? todo.deadline.toISOString() : null,
 			urgency: todo.urgency,
 			size: todo.size,
@@ -427,6 +430,10 @@ export class TodosController {
 			if (patch.size !== undefined) prev.size = (patch.size as Todo['size']) ?? null;
 			if (patch.parentId !== undefined) prev.parentId = patch.parentId ?? null;
 			if (patch.dependsOnIds !== undefined) prev.dependsOnIds = patch.dependsOnIds;
+			if (patch.assigneeIds !== undefined) {
+				prev.assigneeIds = patch.assigneeIds;
+				prev.assignees = prev.assignees.filter((a) => patch.assigneeIds!.includes(a.id));
+			}
 		}
 		try {
 			const res = await this.#fetch(`${this.#base()}/todos/${id}`, {

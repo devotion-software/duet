@@ -153,7 +153,7 @@ export function matchesFilter(t: Todo, f: ViewFilter, exclude: FilterField[] = [
 	const values: Record<FilterField, string[]> = {
 		statuses: [taskStatus(t)],
 		categories: [t.categoryId ?? ''],
-		assignees: [t.assigneeId ?? ''],
+		assignees: t.assigneeIds.length ? t.assigneeIds : [''],
 		urgencies: [t.urgency ?? ''],
 		sizes: [t.size ?? ''],
 		deadlines: [deadlineBucket(t.deadline)],
@@ -186,7 +186,7 @@ function sortValue(t: Todo, key: SortKey): number | string | null {
 		case 'category':
 			return t.category?.name.toLowerCase() ?? null;
 		case 'assignee':
-			return t.assignee?.name.toLowerCase() ?? null;
+			return t.assignees[0]?.name.toLowerCase() ?? null;
 		case 'title':
 			return t.title.toLowerCase();
 		case 'created':
@@ -277,7 +277,7 @@ function groupKeys(t: Todo, group: GroupKey): string[] {
 		case 'tag':
 			return t.tags.length ? t.tags.map((x) => x.id) : [''];
 		case 'assignee':
-			return [t.assigneeId ?? ''];
+			return t.assigneeIds.length ? t.assigneeIds : [''];
 		case 'deadline':
 			return [deadlineBucket(t.deadline)];
 		case 'urgency':

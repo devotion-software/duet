@@ -781,13 +781,14 @@
 				</label>
 
 				<label class="attr">
-					<span class="attr-label"><Icon name="user" size={14} /> Assignee</span>
+					<span class="attr-label"><Icon name="user" size={14} /> Assignees</span>
 					<Select
 						size="sm"
+						multiple
 						disabled={!canEdit}
-						value={todo.assigneeId ?? ''}
+						values={todo.assigneeIds}
 						placeholder="Unassigned"
-						aria-label="Assignee"
+						aria-label="Assignees"
 						options={[
 							{ value: '', label: 'Unassigned' },
 							...assigneeOptions.map((m) => ({
@@ -796,7 +797,7 @@
 								icon: m.isAi ? 'sparkles' as const : undefined
 							}))
 						]}
-						onvalue={(v) => onUpdate({ assigneeId: v || null })}
+						onvalues={(v) => onUpdate({ assigneeIds: v })}
 					/>
 				</label>
 
@@ -1212,9 +1213,9 @@
 			<div id="jump-history"><TodoHistory {todo} /></div>
 
 			<div class="foot-meta">
-				{#if todo.assignee}
-					<span class="fm"><Avatar name={todo.assignee.name} image={todo.assignee.image} isAi={todo.assignee.isAi} size={18} /> {todo.assignee.name}</span>
-				{/if}
+				{#each todo.assignees as a (a.id)}
+					<span class="fm"><Avatar name={a.name} image={a.image} isAi={a.isAi} size={18} /> {a.name}</span>
+				{/each}
 				<span class="fm">Created {todo.createdAt.toLocaleDateString()}</span>
 			</div>
 

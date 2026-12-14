@@ -4,6 +4,7 @@ import { db } from './db';
 import {
 	todos,
 	todoTags,
+	todoAssignees,
 	tags,
 	categories,
 	savedViews,
@@ -177,10 +178,10 @@ async function siblingSortOrder(conn: Conn, projectId: string, parentId: string 
  */
 export async function validateRefs(
 	projectId: string,
-	input: { categoryId?: string | null; assigneeId?: string | null; tagIds?: string[] }
-): Promise<{ categoryId: string | null; assigneeId: string | null; tagIds: string[] }> {
+	input: { categoryId?: string | null; assigneeIds?: string[]; tagIds?: string[] }
+): Promise<{ categoryId: string | null; assigneeIds: string[]; tagIds: string[] }> {
 	let categoryId: string | null = null;
-	let assigneeId: string | null = null;
+	let assigneeIds: string[] = [];
 	let tagIds: string[] = [];
 
 	if (input.categoryId) {
@@ -191,15 +192,18 @@ export async function validateRefs(
 			.limit(1);
 		categoryId = row ? input.categoryId : null;
 	}
-	if (input.assigneeId) {
-		const [row] = await db
-			.select({ id: projectMembers.id })
-			.from(projectMembers)
-			.where(
-				and(eq(projectMembers.userId, input.assigneeId), eq(projectMembers.projectId, projectId))
-			)
-			.limit(1);
-		assigneeId = row ? input.assigneeId : null;
+	if (input.assigneeIds?.length) {
+		const members = new Set(
+			(
+				await db
+					.select({ userId: projectMembers.userId })
+					.from(projectMembers)
+					.where(
+						and(eq(projectMembers.projectId, projectId), inArray(projectMembers.userId, input.assigneeIds))
+					)
+			).map((r) => r.userId)
+		);
+		assigneeIds = [...new Set(input.assigneeIds)].filter((id) => members.has(id));
 	}
 	if (input.tagIds?.length) {
 		const rows = await db
@@ -208,7 +212,25 @@ export async function validateRefs(
 			.where(and(eq(tags.projectId, projectId), inArray(tags.id, input.tagIds)));
 		tagIds = rows.map((r) => r.id);
 	}
-	return { categoryId, assigneeId, tagIds };
+	return { categoryId, assigneeIds, tagIds };
+}
+
+/**
+ * Assignee ids from a request body: `assigneeIds` (a list), or the older single
+ * `assigneeId` (null clears). Undefined when the body sets neither.
+ */
+export function readAssigneeIds(body: Record<string, unknown>): string[] | undefined {
+	if (Array.isArray(body.assigneeIds))
+		return body.assigneeIds.filter((x): x is string => typeof x === 'string' && !!x);
+	if ('assigneeId' in body) return typeof body.assigneeId === 'string' && body.assigneeId ? [body.assigneeId] : [];
+	return undefined;
+}
+
+export interface TodoAssignee {
+	id: string;
+	name: string;
+	image: string | null;
+	isAi: boolean;
 }
 
 export interface TodoTag {
@@ -257,8 +279,9 @@ export interface TodoItem {
 	sortOrder: number;
 	categoryId: string | null;
 	category: { id: string; name: string; color: string } | null;
-	assigneeId: string | null;
-	assignee: { id: string; name: string; image: string | null; isAi: boolean } | null;
+	assigneeIds: string[];
+	/** AI first, then people by name. */
+	assignees: TodoAssignee[];
 	createdAt: Date;
 	updatedAt: Date;
 	tags: TodoTag[];
@@ -275,15 +298,10 @@ export async function listTodos(projectId: string): Promise<TodoItem[]> {
 			todo: todos,
 			catId: categories.id,
 			catName: categories.name,
-			catColor: categories.color,
-			asgId: user.id,
-			asgName: user.name,
-			asgImage: user.image,
-			asgIsAi: user.isAi
+			catColor: categories.color
 		})
 		.from(todos)
 		.leftJoin(categories, eq(categories.id, todos.categoryId))
-		.leftJoin(user, eq(user.id, todos.assigneeId))
 		.where(liveIn(projectId))
 		.orderBy(asc(todos.completed), desc(todos.sortOrder), desc(todos.createdAt));
 
@@ -304,6 +322,26 @@ export async function listTodos(projectId: string): Promise<TodoItem[]> {
 		const list = tagsByTodo.get(t.todoId) ?? [];
 		list.push({ id: t.id, name: t.name, color: t.color });
 		tagsByTodo.set(t.todoId, list);
+	}
+
+	const assigneeRows = await db
+		.select({
+			todoId: todoAssignees.todoId,
+			id: user.id,
+			name: user.name,
+			image: user.image,
+			isAi: user.isAi
+		})
+		.from(todoAssignees)
+		.innerJoin(user, eq(user.id, todoAssignees.userId))
+		.innerJoin(todos, eq(todos.id, todoAssignees.todoId))
+		.where(liveIn(projectId))
+		.orderBy(desc(user.isAi), asc(user.name));
+	const assigneesByTodo = new Map<string, TodoAssignee[]>();
+	for (const a of assigneeRows) {
+		const list = assigneesByTodo.get(a.todoId) ?? [];
+		list.push({ id: a.id, name: a.name, image: a.image, isAi: a.isAi });
+		assigneesByTodo.set(a.todoId, list);
 	}
 
 	const attachmentRows = await db
@@ -451,8 +489,8 @@ export async function listTodos(projectId: string): Promise<TodoItem[]> {
 		sortOrder: r.todo.sortOrder,
 		categoryId: r.todo.categoryId,
 		category: r.catId ? { id: r.catId, name: r.catName!, color: r.catColor! } : null,
-		assigneeId: r.todo.assigneeId,
-		assignee: r.asgId ? { id: r.asgId, name: r.asgName!, image: r.asgImage, isAi: r.asgIsAi! } : null,
+		assigneeIds: (assigneesByTodo.get(r.todo.id) ?? []).map((a) => a.id),
+		assignees: assigneesByTodo.get(r.todo.id) ?? [],
 		createdAt: r.todo.createdAt,
 		updatedAt: r.todo.updatedAt,
 		tags: tagsByTodo.get(r.todo.id) ?? [],
@@ -470,7 +508,8 @@ export interface TodoInput {
 	parentId?: string | null;
 	description?: string | null;
 	categoryId?: string | null;
-	assigneeId?: string | null;
+	/** Must already be checked with `validateRefs`. */
+	assigneeIds?: string[];
 	deadline?: Date | null;
 	urgency?: Urgency | null;
 	size?: Size | null;
@@ -611,7 +650,6 @@ export async function createTodo(projectId: string, userId: string, input: TodoI
 		title: input.title.trim().slice(0, 500),
 		description: input.description?.trim().slice(0, MAX_DESCRIPTION_LEN) || null,
 		categoryId: input.categoryId || null,
-		assigneeId: input.assigneeId || null,
 		deadline: input.deadline ?? null,
 		urgency: input.urgency ?? null,
 		size: input.size ?? null,
@@ -621,6 +659,7 @@ export async function createTodo(projectId: string, userId: string, input: TodoI
 		createdById: userId
 	});
 	if (input.tagIds?.length) await setTodoTags(id, input.tagIds);
+	if (input.assigneeIds?.length) await setTodoAssignees(db, id, input.assigneeIds);
 	await recordCreated(db, userId, [id]);
 	// A new open subtask means its ancestors aren't done any more.
 	const affected =
@@ -658,7 +697,6 @@ export async function updateTodo(
 		if (input.description !== undefined)
 			values.description = input.description?.trim().slice(0, MAX_DESCRIPTION_LEN) || null;
 		if (input.categoryId !== undefined) values.categoryId = input.categoryId || null;
-		if (input.assigneeId !== undefined) values.assigneeId = input.assigneeId || null;
 		if (input.deadline !== undefined) values.deadline = input.deadline;
 		if (input.urgency !== undefined) values.urgency = input.urgency;
 		if (input.size !== undefined) values.size = input.size;
@@ -666,6 +704,7 @@ export async function updateTodo(
 			await db.update(todos).set(values).where(eq(todos.id, todoId));
 		}
 		if (input.tagIds !== undefined) await setTodoTags(todoId, input.tagIds);
+		if (input.assigneeIds !== undefined) await setTodoAssignees(db, todoId, input.assigneeIds);
 		if (input.dependsOnIds !== undefined) await setDependencies(db, todoId, input.dependsOnIds);
 		if (input.inProgress !== undefined)
 			affected = [...affected, ...(await setInProgress(db, projectId, [todoId], input.inProgress))];
@@ -679,7 +718,10 @@ export async function updateTodo(
 
 export interface BulkPatch {
 	categoryId?: string | null;
-	assigneeId?: string | null;
+	/** Replaces every task's assignees; addAssigneeIds/removeAssigneeIds adjust them instead. */
+	assigneeIds?: string[];
+	addAssigneeIds?: string[];
+	removeAssigneeIds?: string[];
 	deadline?: Date | null;
 	urgency?: Urgency | null;
 	size?: Size | null;
@@ -714,7 +756,6 @@ export async function bulkUpdateTodos(
 
 			const values: Record<string, unknown> = {};
 			if (patch.categoryId !== undefined) values.categoryId = patch.categoryId || null;
-			if (patch.assigneeId !== undefined) values.assigneeId = patch.assigneeId || null;
 			if (patch.deadline !== undefined) values.deadline = patch.deadline;
 			if (patch.urgency !== undefined) values.urgency = patch.urgency;
 			if (patch.size !== undefined) values.size = patch.size;
@@ -735,6 +776,18 @@ export async function bulkUpdateTodos(
 			}
 			if (patch.onHold !== undefined) {
 				for (const id of await setOnHold(tx, projectId, ids, patch.onHold)) touched.add(id);
+			}
+
+			if (patch.assigneeIds !== undefined) {
+				await tx.delete(todoAssignees).where(inArray(todoAssignees.todoId, ids));
+				await addAssignees(tx, ids, patch.assigneeIds);
+			}
+			await addAssignees(tx, ids, patch.addAssigneeIds ?? []);
+			const unassign = [...new Set(patch.removeAssigneeIds ?? [])].filter(Boolean);
+			if (unassign.length) {
+				await tx
+					.delete(todoAssignees)
+					.where(and(inArray(todoAssignees.todoId, ids), inArray(todoAssignees.userId, unassign)));
 			}
 
 			const add = [...new Set(patch.addTagIds ?? [])].filter(Boolean);
@@ -785,8 +838,8 @@ export class MoveError extends Error {}
  * Move tasks, with all their subtasks, to another project. They land at the top of
  * the target's list in their current order (a subtask becomes top-level there; one
  * whose ancestor is also being moved just goes along with it). Categories and tags
- * are matched by name in the target, created if missing; an assignee who isn't a
- * member there is cleared. Dependencies, links, attachments and history go with the
+ * are matched by name in the target, created if missing; assignees who aren't
+ * members there are dropped. Dependencies, links, attachments and history go with the
  * tasks (a dependency can cross projects). Returns the moved ids (roots
  * first), or null if none of them is a live task in `fromProjectId`.
  */
@@ -807,7 +860,6 @@ export async function moveTodosToProject(
 		const rows = await tx
 			.select({
 				id: todos.id,
-				assigneeId: todos.assigneeId,
 				catName: categories.name,
 				catColor: categories.color
 			})
@@ -862,8 +914,7 @@ export async function moveTodosToProject(
 			await tx
 				.update(todos)
 				.set({
-					categoryId: (r.catName && categoryIds.get(r.catName.toLowerCase())) || null,
-					assigneeId: r.assigneeId && members.has(r.assigneeId) ? r.assigneeId : null
+					categoryId: (r.catName && categoryIds.get(r.catName.toLowerCase())) || null
 				})
 				.where(eq(todos.id, r.id));
 		}
@@ -876,6 +927,15 @@ export async function moveTodosToProject(
 			}
 			if (links.size) await tx.insert(todoTags).values([...links.values()]);
 		}
+		const assigned = await tx
+			.select({ userId: todoAssignees.userId })
+			.from(todoAssignees)
+			.where(inArray(todoAssignees.todoId, ids));
+		const outsiders = [...new Set(assigned.map((a) => a.userId))].filter((u) => !members.has(u));
+		if (outsiders.length)
+			await tx
+				.delete(todoAssignees)
+				.where(and(inArray(todoAssignees.todoId, ids), inArray(todoAssignees.userId, outsiders)));
 
 		await recordEvents(
 			tx,
@@ -1051,6 +1111,22 @@ export async function setTodoTags(todoId: string, tagIds: string[]) {
 	}
 }
 
+/** Replace a task's assignees. */
+async function setTodoAssignees(conn: Conn, todoId: string, userIds: string[]) {
+	await conn.delete(todoAssignees).where(eq(todoAssignees.todoId, todoId));
+	await addAssignees(conn, [todoId], userIds);
+}
+
+/** Assign each user to each task, leaving existing assignments as they are. */
+async function addAssignees(conn: Conn, todoIds: string[], userIds: string[]) {
+	const unique = [...new Set(userIds)].filter(Boolean);
+	if (!todoIds.length || !unique.length) return;
+	await conn
+		.insert(todoAssignees)
+		.values(todoIds.flatMap((todoId) => unique.map((userId) => ({ todoId, userId }))))
+		.onDuplicateKeyUpdate({ set: { userId: sql`${todoAssignees.userId}` } });
+}
+
 /** Find-or-create tags/categories by name; returns lowercased name → id. */
 async function ensureNamed(
 	tx: Tx,
@@ -1087,7 +1163,8 @@ async function ensureNamed(
 /** Values applied to every imported task that doesn't set its own (tags are added to its own). */
 export interface ImportDefaults {
 	categoryId: string | null;
-	assigneeId: string | null;
+	/** Used only for items that name no assignees of their own. */
+	assigneeIds: string[];
 	deadline: Date | null;
 	urgency: Urgency | null;
 	size: Size | null;
@@ -1137,8 +1214,12 @@ export async function importTodos(
 		const ids = items.map(() => newId());
 
 		const links: { todoId: string; tagId: string }[] = [];
+		const assigned: { todoId: string; userId: string }[] = [];
 		const rows = items.map((i, idx) => {
 			const id = ids[idx];
+			const own = [...new Set(i.assigneeIds ?? [])].filter((u) => memberIds.has(u));
+			for (const userId of own.length ? own : (defaults?.assigneeIds ?? []))
+				assigned.push({ todoId: id, userId });
 			const itemTagIds = new Set([
 				...(i.tags ?? []).map((t) => tagIds.get(t.name.toLowerCase())),
 				...(defaults?.tagIds ?? [])
@@ -1157,8 +1238,6 @@ export async function importTodos(
 				size: i.size ?? defaults?.size ?? null,
 				categoryId:
 					(i.category && categoryIds.get(i.category.name.toLowerCase())) || defaults?.categoryId || null,
-				assigneeId:
-					(i.assigneeId && memberIds.has(i.assigneeId) ? i.assigneeId : null) ?? defaults?.assigneeId ?? null,
 				// Larger sortOrder floats to the top, so the first item gets the highest.
 				sortOrder: base + items.length - 1 - idx,
 				createdById: userId
@@ -1167,6 +1246,7 @@ export async function importTodos(
 		// Parents must exist before their children for the FK check.
 		await tx.insert(todos).values(parentsFirst(rows));
 		if (links.length) await tx.insert(todoTags).values(links);
+		if (assigned.length) await tx.insert(todoAssignees).values(assigned);
 		await recordCreated(tx, userId, ids);
 		return rows.length;
 	});
@@ -1210,7 +1290,7 @@ export async function bulkCreateTodos(projectId: string, userId: string, items: 
 		const okTags = await known(tagIds, (ids) =>
 			tx.select({ id: tags.id }).from(tags).where(and(eq(tags.projectId, projectId), inArray(tags.id, ids)))
 		);
-		const assigneeIds = want(items.map((i) => i.assigneeId));
+		const assigneeIds = want(items.flatMap((i) => i.assigneeIds ?? []));
 		const okAssignees = await known(assigneeIds, (ids) =>
 			tx.select({ id: projectMembers.userId }).from(projectMembers)
 				.where(and(eq(projectMembers.projectId, projectId), inArray(projectMembers.userId, ids)))
@@ -1219,7 +1299,7 @@ export async function bulkCreateTodos(projectId: string, userId: string, items: 
 		items.forEach((i, idx) => {
 			if (i.categoryId && !okCategories.has(i.categoryId))
 				throw new BulkCreateError(`Item ${idx}: unknown category`);
-			if (i.assigneeId && !okAssignees.has(i.assigneeId))
+			if (i.assigneeIds?.some((u) => !okAssignees.has(u)))
 				throw new BulkCreateError(`Item ${idx}: assignee is not a member`);
 			const badTag = i.tagIds?.find((t) => !okTags.has(t));
 			if (badTag) throw new BulkCreateError(`Item ${idx}: unknown tag ${badTag}`);
@@ -1258,7 +1338,6 @@ export async function bulkCreateTodos(projectId: string, userId: string, items: 
 				title: i.title.trim().slice(0, 500),
 				description: i.description?.trim().slice(0, MAX_DESCRIPTION_LEN) || null,
 				categoryId: i.categoryId || null,
-				assigneeId: i.assigneeId || null,
 				deadline: i.deadline ?? null,
 				urgency: i.urgency ?? null,
 				size: i.size ?? null,
@@ -1270,6 +1349,10 @@ export async function bulkCreateTodos(projectId: string, userId: string, items: 
 			[...new Set(i.tagIds ?? [])].map((tagId) => ({ todoId: ids[idx], tagId }))
 		);
 		if (links.length) await tx.insert(todoTags).values(links);
+		const assigned = items.flatMap((i, idx) =>
+			[...new Set(i.assigneeIds ?? [])].map((userId) => ({ todoId: ids[idx], userId }))
+		);
+		if (assigned.length) await tx.insert(todoAssignees).values(assigned);
 		await recordCreated(tx, userId, ids);
 
 		// New open subtasks mean their existing ancestors aren't done any more.

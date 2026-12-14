@@ -47,9 +47,9 @@ an agent.
 | `get_task` | One task's full details, including its attachments |
 | `get_attachment` | One attachment: images (PNG/JPEG/GIF/WebP, up to 5MB) come back viewable and text/CSV/Markdown as text; any other file is saved locally and its path returned |
 | `download_task_attachments` | Save every attachment on a task, of any type, to a local folder and return the paths |
-| `create_task` | Create a task or subtask, optionally with urgency, size, deadline, category, assignee and tags |
+| `create_task` | Create a task or subtask, optionally with urgency, size, deadline, category, assignees and tags |
 | `update_task_status` | Move a task between open/in_progress/to_test/on_hold/done/not_doing |
-| `update_task` | Edit title/description/urgency/size/deadline/category/assignee, replace (`tags`), add (`addTags`) or remove (`removeTags`) tags, and set the tasks it waits on (`dependsOn`) |
+| `update_task` | Edit title/description/urgency/size/deadline/category, replace (`tags`/`assignees`), add (`addTags`/`addAssignees`) or remove (`removeTags`/`removeAssignees`) tags and assignees, and set the tasks it waits on (`dependsOn`) |
 | `move_task` | Move a task, with its subtasks, to another project |
 | `list_task_updates` | Read a task's updates (progress comments) and their attached files |
 | `add_task_update` | Post an update on a task, optionally attaching local files |

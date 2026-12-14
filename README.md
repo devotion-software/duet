@@ -13,7 +13,7 @@ Built with **SvelteKit 3** (Svelte 5 runes), **MariaDB** + **Drizzle ORM**,
   match the active project.
 - **Instant capture** — one keystroke to add a task, one click to complete it
   (optimistic UI).
-- **Rich tasks** — category, assignee, deadline, urgency, size, custom tags, a
+- **Rich tasks** — category, assignees, deadline, urgency, size, custom tags, a
   full **markdown + code** description, and **image attachments** (drag, drop or
   paste) stored in Cloudflare R2.
 - **Subtasks, nested to any depth** — collapse/expand, progress counts, move

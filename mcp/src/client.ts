@@ -55,7 +55,9 @@ export interface Todo {
 	deadline: string | null;
 	urgency: string | null;
 	size: string | null;
-	assignee: { id: string; name: string } | null;
+	/** Older servers send a single `assignee` instead. */
+	assignees?: { id: string; name: string }[];
+	assignee?: { id: string; name: string } | null;
 	category: { id: string; name: string } | null;
 	tags: { id: string; name: string }[];
 	attachments?: Attachment[];
@@ -222,7 +224,7 @@ export const duet = {
 			size?: string;
 			deadline?: string | null;
 			categoryId?: string | null;
-			assigneeId?: string | null;
+			assigneeIds?: string[];
 			tagIds?: string[];
 		}
 	) =>
@@ -241,7 +243,7 @@ export const duet = {
 			toTest: boolean;
 			onHold: boolean;
 			categoryId: string | null;
-			assigneeId: string | null;
+			assigneeIds: string[];
 			tagIds: string[];
 			dependsOnIds: string[];
 		}>
@@ -336,8 +338,11 @@ export const duet = {
 		return out;
 	},
 
-	resolveAssigneeId: async (projectId: string, ref: string) =>
-		(await duet.resolveAssigneeMap(projectId, [ref])).get(ref)!,
+	/** Resolves assignee refs to user ids, de-duplicated, in the order given. */
+	resolveAssigneeIds: async (projectId: string, refs: string[]) => {
+		const map = await duet.resolveAssigneeMap(projectId, refs);
+		return [...new Set(refs.map((r) => map.get(r)!))];
+	},
 
 	/** Creates many tasks atomically (all or nothing). Returns them in input order. */
 	bulkCreateTasks: (
@@ -351,7 +356,7 @@ export const duet = {
 			size?: string;
 			deadline?: string;
 			categoryId?: string;
-			assigneeId?: string;
+			assigneeIds?: string[];
 			tagIds?: string[];
 		}[]
 	) =>
@@ -366,7 +371,9 @@ export const duet = {
 			size: string | null;
 			deadline: string | null;
 			categoryId: string | null;
-			assigneeId: string | null;
+			assigneeIds: string[];
+			addAssigneeIds: string[];
+			removeAssigneeIds: string[];
 			addTagIds: string[];
 			removeTagIds: string[];
 			completed: boolean;

@@ -23,7 +23,8 @@ export function formatTodoForCopy(todo: Todo, projectName?: string, all: Todo[] 
 	if (projectName) meta.push(`**Project:** ${projectName}`);
 	meta.push(`**Status:** ${todo.notDoing ? 'Not doing' : todo.completed ? 'Done' : isInProgress(todo) ? 'In progress' : 'Open'}`);
 	if (todo.category) meta.push(`**Category:** ${todo.category.name}`);
-	if (todo.assignee) meta.push(`**Assignee:** ${todo.assignee.name}`);
+	if (todo.assignees.length)
+		meta.push(`**Assignee${todo.assignees.length === 1 ? '' : 's'}:** ${todo.assignees.map((a) => a.name).join(', ')}`);
 	if (todo.deadline) meta.push(`**Deadline:** ${fmtDate(todo.deadline)}`);
 	if (todo.urgency) meta.push(`**Urgency:** ${URGENCY_META[todo.urgency].label}`);
 	if (todo.size) meta.push(`**Size:** ${SIZE_META[todo.size].full}`);

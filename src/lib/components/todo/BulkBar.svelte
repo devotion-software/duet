@@ -119,6 +119,12 @@
 		for (const t of selected) for (const tag of t.tags) counts.set(tag.id, (counts.get(tag.id) ?? 0) + 1);
 		return counts;
 	});
+	/** Unassigned clears everyone; a person is added to all, or removed if all already have them. */
+	function toggleAssignee(userId: string | null) {
+		if (!userId) apply({ assigneeIds: [] });
+		else if (selected.every((t) => t.assigneeIds.includes(userId))) apply({ removeAssigneeIds: [userId] });
+		else apply({ addAssigneeIds: [userId] });
+	}
 	function toggleTag(tagId: string) {
 		// All selected have it → remove; otherwise make sure they all do.
 		if (tagCounts.get(tagId) === selected.length) apply({ removeTagIds: [tagId] });
@@ -194,7 +200,7 @@
 			momentary
 			disabled={busy}
 			placeholder="Assignee"
-			aria-label="Set assignee"
+			aria-label="Assign or unassign"
 			options={[
 				{ value: '', label: 'Unassigned' },
 				...members.map((m) => ({
@@ -203,7 +209,7 @@
 					icon: m.isAi ? 'sparkles' as const : undefined
 				}))
 			]}
-			onvalue={(v) => apply({ assigneeId: v || null })}
+			onvalue={(v) => toggleAssignee(v)}
 		/>
 
 		<div class="pop-host">

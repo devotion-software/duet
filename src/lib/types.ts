@@ -165,8 +165,9 @@ export interface Todo {
 	sortOrder: number;
 	categoryId: string | null;
 	category: Category | null;
-	assigneeId: string | null;
-	assignee: { id: string; name: string; image: string | null; isAi: boolean } | null;
+	assigneeIds: string[];
+	/** AI first, then people by name. */
+	assignees: { id: string; name: string; image: string | null; isAi: boolean }[];
 	createdAt: Date;
 	updatedAt: Date;
 	tags: Tag[];

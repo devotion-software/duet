@@ -249,9 +249,6 @@ export const todos = mysqlTable(
 		categoryId: varchar('category_id', { length: 36 }).references(() => categories.id, {
 			onDelete: 'set null'
 		}),
-		assigneeId: varchar('assignee_id', { length: 36 }).references(() => user.id, {
-			onDelete: 'set null'
-		}),
 		deadline: timestamp('deadline', { fsp: 3 }),
 		urgency: mysqlEnum('urgency', URGENCIES),
 		size: mysqlEnum('size', SIZES),
@@ -274,7 +271,6 @@ export const todos = mysqlTable(
 		index('todos_project_idx').on(t.projectId),
 		index('todos_project_deleted_idx').on(t.projectId, t.deletedAt),
 		index('todos_project_completed_idx').on(t.projectId, t.completed),
-		index('todos_assignee_idx').on(t.assigneeId),
 		index('todos_parent_idx').on(t.parentId)
 	]
 );
@@ -290,6 +286,20 @@ export const todoTags = mysqlTable(
 			.references(() => tags.id, { onDelete: 'cascade' })
 	},
 	(t) => [primaryKey({ columns: [t.todoId, t.tagId] }), index('todo_tags_tag_idx').on(t.tagId)]
+);
+
+// The people (and the AI member) a task is assigned to; any number per task.
+export const todoAssignees = mysqlTable(
+	'todo_assignees',
+	{
+		todoId: varchar('todo_id', { length: 36 })
+			.notNull()
+			.references(() => todos.id, { onDelete: 'cascade' }),
+		userId: varchar('user_id', { length: 36 })
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' })
+	},
+	(t) => [primaryKey({ columns: [t.todoId, t.userId] }), index('todo_assignees_user_idx').on(t.userId)]
 );
 
 // Who/what made a change: a human through the app, or an AI agent through an
@@ -473,10 +483,10 @@ export const tagsRelations = relations(tags, ({ one, many }) => ({
 export const todosRelations = relations(todos, ({ one, many }) => ({
 	project: one(projects, { fields: [todos.projectId], references: [projects.id] }),
 	category: one(categories, { fields: [todos.categoryId], references: [categories.id] }),
-	assignee: one(user, { fields: [todos.assigneeId], references: [user.id] }),
 	parent: one(todos, { fields: [todos.parentId], references: [todos.id], relationName: 'subtasks' }),
 	subtasks: many(todos, { relationName: 'subtasks' }),
 	todoTags: many(todoTags),
+	todoAssignees: many(todoAssignees),
 	attachments: many(attachments),
 	events: many(todoEvents),
 	updates: many(todoUpdates),
@@ -501,6 +511,11 @@ export const todoEventsRelations = relations(todoEvents, ({ one }) => ({
 export const todoTagsRelations = relations(todoTags, ({ one }) => ({
 	todo: one(todos, { fields: [todoTags.todoId], references: [todos.id] }),
 	tag: one(tags, { fields: [todoTags.tagId], references: [tags.id] })
+}));
+
+export const todoAssigneesRelations = relations(todoAssignees, ({ one }) => ({
+	todo: one(todos, { fields: [todoAssignees.todoId], references: [todos.id] }),
+	user: one(user, { fields: [todoAssignees.userId], references: [user.id] })
 }));
 
 export const attachmentsRelations = relations(attachments, ({ one }) => ({

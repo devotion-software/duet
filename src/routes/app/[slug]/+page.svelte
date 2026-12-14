@@ -174,7 +174,7 @@
 	// Defaults applied to every task created from the quick-add bar, remembered per project.
 	const emptyTaskDefaults = (): TaskDefaults => ({
 		categoryId: null,
-		assigneeId: null,
+		assigneeIds: [],
 		deadline: null,
 		urgency: null,
 		size: null,
@@ -187,7 +187,11 @@
 		if (!browser) return;
 		try {
 			const raw = localStorage.getItem(taskDefaultsKey);
-			taskDefaults = raw ? { ...emptyTaskDefaults(), ...JSON.parse(raw) } : emptyTaskDefaults();
+			const saved = raw ? JSON.parse(raw) : {};
+			// Saved before tasks could have several assignees: carry the one over.
+			if (!Array.isArray(saved.assigneeIds)) saved.assigneeIds = saved.assigneeId ? [saved.assigneeId] : [];
+			delete saved.assigneeId;
+			taskDefaults = { ...emptyTaskDefaults(), ...saved };
 		} catch {
 			taskDefaults = emptyTaskDefaults();
 		}
@@ -731,8 +735,8 @@
 		const out: string[] = [];
 		const category = data.categories.find((c) => c.id === d.categoryId);
 		if (category) out.push(`Category: ${category.name}`);
-		const assignee = data.members.find((m) => m.userId === d.assigneeId);
-		if (assignee) out.push(`Assignee: ${assignee.name || assignee.email}`);
+		const assignees = data.members.filter((m) => d.assigneeIds.includes(m.userId)).map((m) => m.name || m.email);
+		if (assignees.length) out.push(`Assignee${assignees.length === 1 ? '' : 's'}: ${assignees.join(', ')}`);
 		if (d.deadline) out.push(`Deadline: ${new Date(d.deadline).toLocaleDateString()}`);
 		if (d.urgency) out.push(`Urgency: ${URGENCY_META[d.urgency as Urgency]?.label ?? d.urgency}`);
 		if (d.size) out.push(`Size: ${SIZE_META[d.size as Size]?.full ?? d.size}`);
@@ -750,7 +754,7 @@
 			title,
 			description,
 			categoryId: taskDefaults.categoryId,
-			assigneeId: taskDefaults.assigneeId,
+			assigneeIds: taskDefaults.assigneeIds,
 			deadline: taskDefaults.deadline,
 			urgency: taskDefaults.urgency,
 			size: taskDefaults.size,

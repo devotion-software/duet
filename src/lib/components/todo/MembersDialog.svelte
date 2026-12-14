@@ -51,11 +51,12 @@
 	let taskCounts = $derived.by(() => {
 		const counts = new Map<string, { assigned: number; done: number }>();
 		for (const t of todos) {
-			if (!t.assigneeId) continue;
-			const entry = counts.get(t.assigneeId) ?? { assigned: 0, done: 0 };
-			entry.assigned++;
-			if (t.completed && !t.notDoing) entry.done++;
-			counts.set(t.assigneeId, entry);
+			for (const userId of t.assigneeIds) {
+				const entry = counts.get(userId) ?? { assigned: 0, done: 0 };
+				entry.assigned++;
+				if (t.completed && !t.notDoing) entry.done++;
+				counts.set(userId, entry);
+			}
 		}
 		return counts;
 	});

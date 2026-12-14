@@ -40,6 +40,14 @@
 		/** Resets the visible selection after each pick — for one-shot "apply to selection" controls. */
 		momentary?: boolean;
 		onvalue?: (value: string | null) => void;
+		/**
+		 * Pick any number of options: each pick toggles one and keeps the list open.
+		 * Uses `values`/`onvalues` instead of `value`/`onvalue`; an option whose value
+		 * is '' (e.g. "Unassigned") clears them all.
+		 */
+		multiple?: boolean;
+		values?: string[];
+		onvalues?: (values: string[]) => void;
 		id?: string;
 		class?: string;
 		'aria-label'?: string;
@@ -65,6 +73,9 @@
 		onCreate,
 		momentary = false,
 		onvalue,
+		multiple = false,
+		values = $bindable([]),
+		onvalues,
 		id,
 		class: klass = '',
 		'aria-label': ariaLabel,
@@ -84,6 +95,14 @@
 	let alignRight = $state(false);
 
 	const selected = $derived(options.find((o) => o.value === value) ?? null);
+	const isOn = (opt: SelectOption) =>
+		multiple ? (opt.value ? values.includes(opt.value) : !values.length) : opt.value === value;
+	/** The trigger's text: the chosen options' labels, or null for the placeholder. */
+	const shown = $derived.by(() => {
+		if (!multiple) return selected?.label ?? null;
+		const labels = options.filter((o) => o.value && values.includes(o.value)).map((o) => o.label);
+		return labels.length ? labels.join(', ') : null;
+	});
 
 	const filtered = $derived(
 		query.trim()
@@ -136,6 +155,13 @@
 
 	function pick(opt: SelectOption) {
 		if (opt.disabled) return;
+		if (multiple) {
+			const next = !opt.value ? [] : values.includes(opt.value) ? values.filter((v) => v !== opt.value) : [...values, opt.value];
+			values = next;
+			onvalues?.(next);
+			if (!opt.value) close();
+			return;
+		}
 		if (!momentary) value = opt.value;
 		onvalue?.(opt.value);
 		close();
@@ -143,7 +169,7 @@
 
 	/** ↑/↓ on the closed trigger cycle the value directly, like a native `<select>`. */
 	function onTriggerKeydown(e: KeyboardEvent) {
-		if (open || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+		if (multiple || open || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
 		const enabled = options.filter((o) => !o.disabled);
 		if (!enabled.length) return;
 		e.preventDefault();
@@ -223,7 +249,7 @@
 			class="control {variant} {size}"
 			class:has-icon={icon}
 			class:invalid={error}
-			class:placeholder={!selected}
+			class:placeholder={shown === null}
 			{disabled}
 			aria-haspopup="listbox"
 			aria-expanded={open}
@@ -233,10 +259,10 @@
 		>
 			{#if icon}
 				<Icon name={icon} size={size === 'sm' ? 15 : 17} class="leading-icon" />
-			{:else if selected?.icon}
+			{:else if !multiple && selected?.icon}
 				<Icon name={selected.icon} size={size === 'sm' ? 13 : 14} class="leading-icon" />
 			{/if}
-			<span class="value truncate">{selected ? selected.label : placeholder}</span>
+			<span class="value truncate">{shown ?? placeholder}</span>
 			<Icon name="chevrons-up-down" size={13} class="chevron" />
 		</button>
 
@@ -245,6 +271,7 @@
 				class="panel {placement}"
 				class:align-right={alignRight}
 				role="listbox"
+				aria-multiselectable={multiple || undefined}
 				tabindex="-1"
 				bind:this={panelEl}
 				{onkeydown}
@@ -273,17 +300,17 @@
 						<button
 							type="button"
 							role="option"
-							aria-selected={opt.value === value}
+							aria-selected={isOn(opt)}
 							class="item"
 							class:active={i === active}
-							class:on={opt.value === value}
+							class:on={isOn(opt)}
 							disabled={opt.disabled}
 							onmouseenter={() => (active = i)}
 							onclick={() => pick(opt)}
 						>
 							{#if opt.icon}<Icon name={opt.icon} size={13} />{/if}
 							<span class="truncate">{opt.label}</span>
-							{#if opt.value === value}<Icon name="check" size={14} class="tick" />{/if}
+							{#if isOn(opt)}<Icon name="check" size={14} class="tick" />{/if}
 						</button>
 					{:else}
 						<p class="empty">No matches.</p>
@@ -518,7 +545,7 @@
 		color: var(--accent-text);
 		font-weight: var(--weight-medium);
 	}
-	.item .tick {
+	.item :global(.tick) {
 		margin-left: auto;
 		flex-shrink: 0;
 	}

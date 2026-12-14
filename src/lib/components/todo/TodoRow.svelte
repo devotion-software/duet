@@ -144,7 +144,14 @@
 	const tags = $derived(
 		!shows('tags') ? [] : hides('tag') ? todo.tags.filter((t) => t.id !== group!.key) : todo.tags
 	);
-	const assignee = $derived(hides('assignee') || !shows('assignee') ? null : todo.assignee);
+	// Under an assignee heading only that person is implied; any others still show.
+	const assignees = $derived(
+		!shows('assignee')
+			? []
+			: hides('assignee')
+				? todo.assignees.filter((a) => a.id !== group!.key)
+				: todo.assignees
+	);
 	// AI goes first in the assignee list, ahead of human members.
 	const assigneeOptions = $derived([...members].sort((a, b) => Number(b.isAi) - Number(a.isAi)));
 	const urgency = $derived(hides('urgency') || !shows('urgency') ? null : todo.urgency);
@@ -235,12 +242,23 @@
 		menuOpen = false;
 		submenu = null;
 	}
-	function set(patch: Partial<Pick<NewTodoInput, 'categoryId' | 'assigneeId' | 'deadline' | 'urgency' | 'size'>>) {
+	function set(patch: Partial<Pick<NewTodoInput, 'categoryId' | 'assigneeIds' | 'deadline' | 'urgency' | 'size'>>) {
 		closeMenu();
 		if (bulkMode) onBulkUpdate?.(patch);
 		else onUpdate?.(todo.id, patch);
 	}
-	// Tags toggle in place so several can be picked in one go.
+	// Assignees and tags toggle in place so several can be picked in one go.
+	function toggleAssignee(userId: string) {
+		if (bulkMode) {
+			const allHave = selectedTodos.every((t) => t.assigneeIds.includes(userId));
+			onBulkUpdate?.(allHave ? { removeAssigneeIds: [userId] } : { addAssigneeIds: [userId] });
+			return;
+		}
+		const ids = todo.assigneeIds;
+		onUpdate?.(todo.id, {
+			assigneeIds: ids.includes(userId) ? ids.filter((id) => id !== userId) : [...ids, userId]
+		});
+	}
 	function toggleTag(tagId: string) {
 		if (bulkMode) {
 			const allHave = selectedTodos.every((t) => t.tags.some((tg) => tg.id === tagId));
@@ -317,12 +335,12 @@
 				</button>
 			{/if}
 		{:else if key === 'assignee'}
-			{@render option('Unassigned', !todo.assigneeId, () => set({ assigneeId: null }))}
+			{@render option('Unassigned', !todo.assigneeIds.length, () => set({ assigneeIds: [] }))}
 			{#each assigneeOptions as m (m.userId)}
 				{@render option(
 					m.name || m.email,
-					todo.assigneeId === m.userId,
-					() => set({ assigneeId: m.userId }),
+					todo.assigneeIds.includes(m.userId),
+					() => toggleAssignee(m.userId),
 					undefined,
 					m.isAi ? 'sparkles' : undefined
 				)}
@@ -724,9 +742,11 @@
 				</div>
 			{/if}
 		</div>
-		{#if assignee}
-			<span class="assignee">
-				<Avatar name={assignee.name} image={assignee.image} isAi={assignee.isAi} size={22} />
+		{#if assignees.length}
+			<span class="assignee" title={assignees.map((a) => a.name).join(', ')}>
+				{#each assignees as a (a.id)}
+					<Avatar name={a.name} image={a.image} isAi={a.isAi} size={22} />
+				{/each}
 			</span>
 		{/if}
 	</div>
@@ -968,6 +988,14 @@
 	}
 	.assignee {
 		display: inline-flex;
+	}
+	/* Several assignees overlap like a stack, each ringed so they stay apart. */
+	.assignee > :global(*) {
+		border-radius: 50%;
+		box-shadow: 0 0 0 2px var(--surface, #fff);
+	}
+	.assignee > :global(* + *) {
+		margin-left: -6px;
 	}
 	/* Out of the layout until wanted, so the title gets the full width. */
 	.actions {

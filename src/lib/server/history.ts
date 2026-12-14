@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { db } from './db';
 import { alias } from 'drizzle-orm/mysql-core';
-import { todos, todoTags, tags, categories, todoEvents, todoDependencies, type EventSource } from './db/app.schema';
+import { todos, todoTags, todoAssignees, tags, categories, todoEvents, todoDependencies, type EventSource } from './db/app.schema';
 import { user } from './db/auth.schema';
 import { newId } from './ids';
 import { isAiRequest } from './request-context';
@@ -25,8 +25,8 @@ interface Snapshot {
 	parentId: string | null;
 	categoryId: string | null;
 	category: string | null;
-	assigneeId: string | null;
-	assignee: string | null;
+	/** assignee user id → name */
+	assignees: Map<string, string>;
 	deadline: string | null;
 	urgency: string | null;
 	size: string | null;
@@ -63,15 +63,18 @@ async function snapshot(conn: Conn, projectId: string): Promise<Map<string, Snap
 			parentId: todos.parentId,
 			categoryId: todos.categoryId,
 			category: categories.name,
-			assigneeId: todos.assigneeId,
-			assignee: user.name,
 			deadline: todos.deadline,
 			urgency: todos.urgency,
 			size: todos.size
 		})
 		.from(todos)
 		.leftJoin(categories, eq(categories.id, todos.categoryId))
-		.leftJoin(user, eq(user.id, todos.assigneeId))
+		.where(and(eq(todos.projectId, projectId), isNull(todos.deletedAt)));
+	const assigneeRows = await conn
+		.select({ todoId: todoAssignees.todoId, id: user.id, name: user.name })
+		.from(todoAssignees)
+		.innerJoin(user, eq(user.id, todoAssignees.userId))
+		.innerJoin(todos, eq(todos.id, todoAssignees.todoId))
 		.where(and(eq(todos.projectId, projectId), isNull(todos.deletedAt)));
 	const tagRows = await conn
 		.select({ todoId: todoTags.todoId, id: tags.id, name: tags.name })
@@ -96,8 +99,7 @@ async function snapshot(conn: Conn, projectId: string): Promise<Map<string, Snap
 			parentId: r.parentId,
 			categoryId: r.categoryId,
 			category: r.category,
-			assigneeId: r.assigneeId,
-			assignee: r.assignee,
+			assignees: new Map(),
 			deadline: r.deadline?.toISOString() ?? null,
 			urgency: r.urgency,
 			size: r.size,
@@ -106,6 +108,7 @@ async function snapshot(conn: Conn, projectId: string): Promise<Map<string, Snap
 		});
 	}
 	for (const t of tagRows) out.get(t.todoId)?.tags.set(t.id, t.name);
+	for (const a of assigneeRows) out.get(a.todoId)?.assignees.set(a.id, a.name);
 	for (const d of depRows) out.get(d.todoId)?.deps.set(d.id, d.title);
 	return out;
 }
@@ -130,10 +133,12 @@ function diff(
 		push('parent', title(before, a.parentId), title(after, b.parentId));
 	}
 	if (a.categoryId !== b.categoryId) push('category', a.category, b.category);
-	if (a.assigneeId !== b.assigneeId) push('assignee', a.assignee, b.assignee);
 	if (a.deadline !== b.deadline) push('deadline', a.deadline, b.deadline);
 	if (a.urgency !== b.urgency) push('urgency', a.urgency, b.urgency);
 	if (a.size !== b.size) push('size', a.size, b.size);
+	// One entry per person assigned or unassigned.
+	for (const [userId, name] of b.assignees) if (!a.assignees.has(userId)) push('assignee', null, name);
+	for (const [userId, name] of a.assignees) if (!b.assignees.has(userId)) push('assignee', name, null);
 	for (const [tagId, name] of b.tags) if (!a.tags.has(tagId)) push('tag', null, name);
 	for (const [tagId, name] of a.tags) if (!b.tags.has(tagId)) push('tag', name, null);
 	for (const [depId, title] of b.deps) if (!a.deps.has(depId)) push('dependency', null, title);

@@ -13,7 +13,7 @@
 
 	export interface TaskDefaults {
 		categoryId: string | null;
-		assigneeId: string | null;
+		assigneeIds: string[];
 		deadline: string | null;
 		urgency: string | null;
 		size: string | null;
@@ -60,7 +60,7 @@
 	// How many defaults each field contributes, shown beside it in the menu.
 	const fieldCounts = $derived<Record<Field, number>>({
 		deadline: value.deadline ? 1 : 0,
-		assignee: value.assigneeId ? 1 : 0,
+		assignee: value.assigneeIds.length,
 		urgency: value.urgency ? 1 : 0,
 		size: value.size ? 1 : 0,
 		category: value.categoryId ? 1 : 0,
@@ -69,6 +69,10 @@
 	const activeCount = $derived(Object.values(fieldCounts).reduce((a, b) => a + b, 0));
 	function set(patch: Partial<TaskDefaults>) {
 		onChange({ ...value, ...patch });
+	}
+	function toggleAssignee(userId: string) {
+		const ids = value.assigneeIds;
+		set({ assigneeIds: ids.includes(userId) ? ids.filter((id) => id !== userId) : [...ids, userId] });
 	}
 	function toggleTag(tagId: string) {
 		set({ tagIds: value.tagIds.includes(tagId) ? value.tagIds.filter((id) => id !== tagId) : [...value.tagIds, tagId] });
@@ -96,7 +100,7 @@
 		submenu = null;
 	}
 	function clearAll() {
-		onChange({ categoryId: null, assigneeId: null, deadline: null, urgency: null, size: null, tagIds: [] });
+		onChange({ categoryId: null, assigneeIds: [], deadline: null, urgency: null, size: null, tagIds: [] });
 	}
 	function onWindowPointerDown(e: PointerEvent) {
 		if (menuOpen && !host?.contains(e.target as Node)) closeMenu();
@@ -154,12 +158,12 @@
 							</button>
 						{/if}
 					{:else if submenu === 'assignee'}
-						{@render option('Unassigned', !value.assigneeId, () => set({ assigneeId: null }))}
+						{@render option('Unassigned', !value.assigneeIds.length, () => set({ assigneeIds: [] }))}
 						{#each assigneeOptions as m (m.userId)}
 							{@render option(
 								m.name || m.email,
-								value.assigneeId === m.userId,
-								() => set({ assigneeId: m.userId }),
+								value.assigneeIds.includes(m.userId),
+								() => toggleAssignee(m.userId),
 								undefined,
 								m.isAi ? 'sparkles' : undefined
 							)}

@@ -1,6 +1,6 @@
 import { json, error } from '@sveltejs/kit';
 import { requireMember } from '#lib/server/guard';
-import { importTodos, listTodos, validateRefs, type ImportDefaults } from '#lib/server/todos';
+import { importTodos, listTodos, readAssigneeIds, validateRefs, type ImportDefaults } from '#lib/server/todos';
 import { URGENCIES, SIZES, type Urgency, type Size } from '#lib/server/db/app.schema';
 import { parseImport, GROUP_AS, type GroupAs } from '#lib/parseImport';
 import { publish } from '#lib/server/realtime';
@@ -20,7 +20,7 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 	if (d && typeof d === 'object') {
 		const refs = await validateRefs(params.projectId, {
 			categoryId: typeof d.categoryId === 'string' ? d.categoryId : null,
-			assigneeId: typeof d.assigneeId === 'string' ? d.assigneeId : null,
+			assigneeIds: readAssigneeIds(d) ?? [],
 			tagIds: Array.isArray(d.tagIds) ? d.tagIds.filter((x: unknown) => typeof x === 'string') : []
 		});
 		const deadline = d.deadline ? new Date(d.deadline) : null;

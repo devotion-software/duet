@@ -5,6 +5,7 @@ import {
 	bulkUpdateTodos,
 	bulkDeleteTodos,
 	listTodos,
+	readAssigneeIds,
 	validateRefs,
 	BulkCreateError,
 	type BulkCreateItem
@@ -42,7 +43,7 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 		parentId: typeof t?.parentId === 'string' ? t.parentId : null,
 		parentIndex: typeof t?.parentIndex === 'number' ? t.parentIndex : null,
 		categoryId: typeof t?.categoryId === 'string' ? t.categoryId : null,
-		assigneeId: typeof t?.assigneeId === 'string' ? t.assigneeId : null,
+		assigneeIds: t ? (readAssigneeIds(t) ?? []) : [],
 		deadline: asDate(t?.deadline),
 		urgency: asEnum<Urgency>(t?.urgency, URGENCIES),
 		size: asEnum<Size>(t?.size, SIZES),
@@ -78,20 +79,26 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 
 	const addTagIds = asIds(patch.addTagIds);
 	const removeTagIds = asIds(patch.removeTagIds);
+	const assigneeIds = readAssigneeIds(patch);
+	const addAssigneeIds = asIds(patch.addAssigneeIds);
+	const removeAssigneeIds = asIds(patch.removeAssigneeIds);
+	const wantedAssignees = [...new Set([...(assigneeIds ?? []), ...addAssigneeIds, ...removeAssigneeIds])];
 	const refs = await validateRefs(params.projectId, {
 		categoryId: patch.categoryId ?? null,
-		assigneeId: patch.assigneeId ?? null,
+		assigneeIds: wantedAssignees,
 		tagIds: [...addTagIds, ...removeTagIds]
 	});
 	// Unlike single edits, a bad ref here would wipe the field across every
 	// selected task, so reject instead of silently clearing.
 	if (patch.categoryId && !refs.categoryId) throw error(400, 'Unknown category');
-	if (patch.assigneeId && !refs.assigneeId) throw error(400, 'Assignee is not a member');
+	if (refs.assigneeIds.length < wantedAssignees.length) throw error(400, 'Assignee is not a member');
 	const validTags = new Set(refs.tagIds);
 
 	const updated = await bulkUpdateTodos(params.projectId, ids, {
 		...('categoryId' in patch ? { categoryId: refs.categoryId } : {}),
-		...('assigneeId' in patch ? { assigneeId: refs.assigneeId } : {}),
+		...(assigneeIds !== undefined ? { assigneeIds } : {}),
+		...(addAssigneeIds.length ? { addAssigneeIds } : {}),
+		...(removeAssigneeIds.length ? { removeAssigneeIds } : {}),
 		...('deadline' in patch ? { deadline: asDate(patch.deadline) } : {}),
 		...('urgency' in patch ? { urgency: asEnum<Urgency>(patch.urgency, URGENCIES) } : {}),
 		...('size' in patch ? { size: asEnum<Size>(patch.size, SIZES) } : {}),

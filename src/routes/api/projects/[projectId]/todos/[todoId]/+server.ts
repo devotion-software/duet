@@ -4,6 +4,7 @@ import {
 	updateTodo,
 	deleteTodo,
 	listTodos,
+	readAssigneeIds,
 	todoBelongsToProject,
 	validateParent,
 	validateRefs,
@@ -33,9 +34,10 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 	if (!body) throw error(400, 'Invalid body');
 
 	// Only validate refs for keys that were actually provided.
+	const assigneeIds = readAssigneeIds(body);
 	const refs = await validateRefs(params.projectId, {
 		categoryId: body.categoryId ?? null,
-		assigneeId: body.assigneeId ?? null,
+		assigneeIds: assigneeIds ?? [],
 		tagIds: Array.isArray(body.tagIds) ? body.tagIds : []
 	});
 
@@ -64,7 +66,7 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 		...('title' in body ? { title: String(body.title) } : {}),
 		...('description' in body ? { description: body.description ?? null } : {}),
 		...('categoryId' in body ? { categoryId: refs.categoryId } : {}),
-		...('assigneeId' in body ? { assigneeId: refs.assigneeId } : {}),
+		...(assigneeIds !== undefined ? { assigneeIds: refs.assigneeIds } : {}),
 		...('deadline' in body ? { deadline: asDate(body.deadline) } : {}),
 		...('urgency' in body ? { urgency: asEnum<Urgency>(body.urgency, URGENCIES) } : {}),
 		...('size' in body ? { size: asEnum<Size>(body.size, SIZES) } : {}),
