@@ -718,7 +718,7 @@
 					type="url"
 					label="Version URL"
 					placeholder="https://example.com/api/version"
-					hint={'A URL that returns JSON with a "version" field, e.g. {"version": "1.4.0"}. Its version is shown next to the project name.'}
+					hint={'A URL that returns JSON with a "version" field, e.g. {"version": "1.4.0"}. Its version is shown next to the project name. If the URL needs a token, add it as a MONITOR_TOKEN secret and it’s sent as a Bearer token.'}
 					maxlength={500}
 				/>
 			</div>

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
 
@@ -89,16 +90,16 @@ async function readCapped(res: Response): Promise<string> {
 	return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
-async function fetchVersion(href: string): Promise<string> {
+async function fetchVersion(href: string, token: string | null): Promise<string> {
 	let url = new URL(href);
+	// The token only goes to the version URL's own origin, never to a redirect elsewhere.
+	const tokenOrigin = url.origin;
 	const signal = AbortSignal.timeout(TIMEOUT_MS);
 	for (let hop = 0; ; hop++) {
 		await assertPublicHost(url);
-		const res = await fetch(url, {
-			redirect: 'manual',
-			signal,
-			headers: { accept: 'application/json' }
-		});
+		const headers: Record<string, string> = { accept: 'application/json' };
+		if (token && url.origin === tokenOrigin) headers.authorization = `Bearer ${token}`;
+		const res = await fetch(url, { redirect: 'manual', signal, headers });
 		const location = res.headers.get('location');
 		if (res.status >= 300 && res.status < 400 && location) {
 			if (hop >= MAX_REDIRECTS) throw new VersionError('Too many redirects');
@@ -107,17 +108,25 @@ async function fetchVersion(href: string): Promise<string> {
 				throw new VersionError('Redirected to a non-http URL');
 			continue;
 		}
-		if (!res.ok) throw new VersionError(`The URL returned HTTP ${res.status}`);
+		// An error status can still carry the version (a monitor endpoint answers 503 while the
+		// app is down), so read the body either way and only report the status if it has none.
+		const httpError = res.ok ? null : `The URL returned HTTP ${res.status}`;
 		let body: unknown;
 		try {
 			body = JSON.parse(await readCapped(res));
 		} catch (e) {
+			if (httpError) throw new VersionError(httpError);
 			throw e instanceof VersionError ? e : new VersionError('The response isn’t JSON');
 		}
 		const version =
 			body && typeof body === 'object' ? (body as Record<string, unknown>).version : undefined;
 		if (typeof version !== 'string' && typeof version !== 'number')
-			throw new VersionError('The JSON has no "version" field');
+			throw new VersionError(
+				httpError ??
+					(token
+						? 'The JSON has no "version" field'
+						: 'The JSON has no "version" field (if it needs a token, add a MONITOR_TOKEN secret)')
+			);
 		const text = String(version).trim().slice(0, MAX_VERSION_LEN);
 		if (!text) throw new VersionError('The "version" field is empty');
 		return text;
@@ -126,16 +135,24 @@ async function fetchVersion(href: string): Promise<string> {
 
 export type VersionResult = { version: string } | { error: string };
 
-// Short cache per URL so every page view doesn't hit the project's server.
+// Short cache per URL and token so every page view doesn't hit the project's server. The
+// token is part of the key (hashed) so adding or changing it takes effect at once.
 const cache = new Map<string, { at: number; result: VersionResult }>();
 
-/** The `version` from a project's version URL, or why it couldn't be read. */
-export async function getProjectVersion(url: string): Promise<VersionResult> {
-	const hit = cache.get(url);
+/**
+ * The `version` from a project's version URL, or why it couldn't be read. `token` is sent
+ * as `Authorization: Bearer <token>`, as `@devotion/monitor` endpoints expect.
+ */
+export async function getProjectVersion(
+	url: string,
+	token: string | null = null
+): Promise<VersionResult> {
+	const key = token ? `${url}\n${createHash('sha256').update(token).digest('hex')}` : url;
+	const hit = cache.get(key);
 	if (hit && Date.now() - hit.at < CACHE_MS) return hit.result;
 	let result: VersionResult;
 	try {
-		result = { version: await fetchVersion(url) };
+		result = { version: await fetchVersion(url, token) };
 	} catch (e) {
 		result = {
 			error:
@@ -147,6 +164,6 @@ export async function getProjectVersion(url: string): Promise<VersionResult> {
 		};
 	}
 	if (cache.size > 500) cache.clear();
-	cache.set(url, { at: Date.now(), result });
+	cache.set(key, { at: Date.now(), result });
 	return result;
 }

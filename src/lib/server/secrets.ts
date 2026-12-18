@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import { db } from './db';
 import { projectSecrets } from './db/app.schema';
 import { newId } from './ids';
@@ -118,4 +118,15 @@ export async function deleteSecret(projectId: string, secretId: string) {
 	await db
 		.delete(projectSecrets)
 		.where(and(eq(projectSecrets.projectId, projectId), eq(projectSecrets.id, secretId)));
+}
+
+/** Decrypted value of the project's secret with this name (the newest, if several share it), or null. */
+export async function getSecretByName(projectId: string, name: string): Promise<string | null> {
+	const [row] = await db
+		.select({ id: projectSecrets.id, value: projectSecrets.value })
+		.from(projectSecrets)
+		.where(and(eq(projectSecrets.projectId, projectId), eq(projectSecrets.name, name)))
+		.orderBy(desc(projectSecrets.updatedAt))
+		.limit(1);
+	return row ? decrypt(row.value, projectId, row.id) : null;
 }
