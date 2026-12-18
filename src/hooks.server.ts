@@ -6,6 +6,15 @@ import { runWithRequestContext } from '#lib/server/request-context';
 import type { Handle } from '@sveltejs/kit/hooks';
 
 export const handle: Handle = async ({ event, resolve }) => {
+	// The status endpoint must answer even when auth or the database is failing, and
+	// monitors send no session, so skip the session lookup entirely.
+	if (event.url.pathname === '/health') {
+		event.locals.user = null;
+		event.locals.session = null;
+		event.locals.isAiAgent = false;
+		return resolve(event);
+	}
+
 	// Populate locals for every request so load functions & actions can gate access.
 	// Better Auth's own endpoints are served by src/routes/api/auth/[...all].
 	// When an `x-api-key` header is present, the api-key plugin verifies it here
