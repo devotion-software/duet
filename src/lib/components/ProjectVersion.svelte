@@ -10,19 +10,35 @@
 
 	let result = $state<{ version?: string; error?: string } | null>(null);
 
-	// Fetched through Duet's server (avoids CORS); re-runs when the project or URL changes.
+	// Fetched through Duet's server (avoids CORS); re-runs when the project or URL changes,
+	// and again whenever the tab regains focus, keeping the shown result until the new one lands.
 	$effect(() => {
 		result = null;
 		if (!versionUrl) return;
+		const url = `/api/projects/${projectId}/version`;
 		let stale = false;
-		fetch(`/api/projects/${projectId}/version`)
-			.then((res) => (res.ok ? res.json() : { error: 'Couldn’t load the version' }))
-			.catch(() => ({ error: 'Couldn’t load the version' }))
-			.then((r) => {
-				if (!stale) result = r;
-			});
+		const load = () =>
+			fetch(url)
+				.then((res) => (res.ok ? res.json() : { error: 'Couldn’t load the version' }))
+				.catch(() => ({ error: 'Couldn’t load the version' }))
+				.then((r) => {
+					if (!stale) result = r;
+				});
+		load();
+
+		// Switching tabs fires both visibilitychange and focus; only fetch once for them.
+		let last = Date.now();
+		const refetch = () => {
+			if (document.visibilityState !== 'visible' || Date.now() - last < 1000) return;
+			last = Date.now();
+			load();
+		};
+		document.addEventListener('visibilitychange', refetch);
+		window.addEventListener('focus', refetch);
 		return () => {
 			stale = true;
+			document.removeEventListener('visibilitychange', refetch);
+			window.removeEventListener('focus', refetch);
 		};
 	});
 
