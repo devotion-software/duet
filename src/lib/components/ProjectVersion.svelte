@@ -1,0 +1,62 @@
+<script lang="ts">
+	import Icon from './ui/Icon.svelte';
+
+	interface Props {
+		projectId: string;
+		/** The project's version URL; nothing is shown (or fetched) when it's empty. */
+		versionUrl: string | null | undefined;
+	}
+	let { projectId, versionUrl }: Props = $props();
+
+	let result = $state<{ version?: string; error?: string } | null>(null);
+
+	// Fetched through Duet's server (avoids CORS); re-runs when the project or URL changes.
+	$effect(() => {
+		result = null;
+		if (!versionUrl) return;
+		let stale = false;
+		fetch(`/api/projects/${projectId}/version`)
+			.then((res) => (res.ok ? res.json() : { error: 'Couldn’t load the version' }))
+			.catch(() => ({ error: 'Couldn’t load the version' }))
+			.then((r) => {
+				if (!stale) result = r;
+			});
+		return () => {
+			stale = true;
+		};
+	});
+
+	/** "1.4.0" → "v1.4.0"; values that don't start with a digit are shown as they are. */
+	const label = $derived(
+		result?.version ? (/^\d/.test(result.version) ? `v${result.version}` : result.version) : ''
+	);
+</script>
+
+{#if result?.version}
+	<span class="version" title="Version from {versionUrl}">{label}</span>
+{:else if result?.error}
+	<span class="version error" title="{result.error} ({versionUrl})"
+		><Icon name="alert-circle" size={12} strokeWidth={2.25} />Version unavailable</span
+	>
+{/if}
+
+<style>
+	.version {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: 1px var(--space-2);
+		border-radius: var(--radius-full);
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		white-space: nowrap;
+		color: var(--text-muted);
+		background: var(--surface-inset);
+		border: 1px solid var(--border-subtle);
+	}
+	.error {
+		font-family: inherit;
+		color: var(--text-faint);
+		border-style: dashed;
+	}
+</style>

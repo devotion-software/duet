@@ -84,6 +84,8 @@ export const projects = mysqlTable(
 		// Whether the sidebar's open-task count includes subtasks, or only top-level tasks;
 		// null uses each viewer's account default (user.defaultCountSubtasks).
 		countSubtasks: boolean('count_subtasks'),
+		// Optional http(s) URL returning JSON with a top-level `version` field, shown on the project.
+		versionUrl: varchar('version_url', { length: 500 }),
 		ownerId: varchar('owner_id', { length: 36 })
 			.notNull()
 			.references(() => user.id, { onDelete: 'cascade' }),

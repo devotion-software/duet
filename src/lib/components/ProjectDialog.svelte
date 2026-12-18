@@ -43,6 +43,7 @@
 		/** The project's own settings; null follows the user's account defaults. */
 		listWidthSetting?: number | null;
 		countSubtasksSetting?: boolean | null;
+		versionUrl?: string | null;
 	}
 
 	interface Props {
@@ -111,6 +112,7 @@
 	let hidden = $state<RowField[]>(project.hiddenFields ?? []);
 	let listWidth = $state<number | null>(project.listWidthSetting ?? null);
 	let countSubtasks = $state<boolean | null>(project.countSubtasksSetting ?? null);
+	let versionUrl = $state(project.versionUrl ?? '');
 	let submitting = $state(false);
 
 	type Tab = 'details' | 'appearance' | 'advanced' | 'deleted';
@@ -265,6 +267,7 @@
 			hidden = [...(project.hiddenFields ?? [])];
 			listWidth = project.listWidthSetting ?? null;
 			countSubtasks = project.countSubtasksSetting ?? null;
+			versionUrl = project.versionUrl ?? '';
 			deleted = null;
 			if (mode === 'edit' && project.id) untrack(() => loadDeleted(project.id!));
 		}
@@ -419,6 +422,9 @@
 		{#if mode === 'edit'}
 			<input type="hidden" name="listWidth" value={listWidth ?? ''} />
 			<input type="hidden" name="countSubtasks" value={countSubtasks ?? 'default'} />
+			{#if tab !== 'advanced'}
+				<input type="hidden" name="versionUrl" value={versionUrl} />
+			{/if}
 		{/if}
 		{#each hidden as f (f)}
 			<input type="hidden" name="hidden" value={f} />
@@ -703,6 +709,18 @@
 			<div class="field">
 				<label for="pd-width">List width</label>
 				<ListWidthField id="pd-width" bind:value={listWidth} defaultWidth={defaults.listWidth} />
+			</div>
+
+			<div class="field wide">
+				<TextField
+					bind:value={versionUrl}
+					name="versionUrl"
+					type="url"
+					label="Version URL"
+					placeholder="https://example.com/api/version"
+					hint={'A URL that returns JSON with a "version" field, e.g. {"version": "1.4.0"}. Its version is shown next to the project name.'}
+					maxlength={500}
+				/>
 			</div>
 
 			<div class="field wide">

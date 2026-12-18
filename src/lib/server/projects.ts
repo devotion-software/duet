@@ -249,6 +249,8 @@ export async function updateProject(
 		/** null resets these to the account default. */
 		listWidth?: number | null;
 		countSubtasks?: boolean | null;
+		/** Already validated with {@link parseVersionUrl}; null clears it. */
+		versionUrl?: string | null;
 	}
 ) {
 	const values: Record<string, unknown> = {};
@@ -264,6 +266,7 @@ export async function updateProject(
 		values.hiddenFields = patch.hiddenFields.filter((f) => ROW_FIELDS.includes(f)).join(',');
 	if (patch.listWidth !== undefined) values.listWidth = patch.listWidth;
 	if (patch.countSubtasks !== undefined) values.countSubtasks = patch.countSubtasks;
+	if (patch.versionUrl !== undefined) values.versionUrl = patch.versionUrl;
 	if (Object.keys(values).length === 0) return;
 	await db.update(projects).set(values).where(eq(projects.id, projectId));
 }

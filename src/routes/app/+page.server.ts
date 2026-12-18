@@ -11,6 +11,7 @@ import {
 import { getHomeOverview } from '#lib/server/home';
 import { publish } from '#lib/server/realtime';
 import { canManage } from '#lib/server/authz';
+import { parseVersionUrl } from '#lib/server/projectVersion';
 import { PROJECT_STATUSES, type ProjectStatus } from '#lib/server/db/app.schema';
 import { clampListWidth } from '#lib/palette';
 import { sanitizeColor, sanitizeGradient } from '#lib/color';
@@ -100,6 +101,10 @@ export const actions: Actions = {
 		const iconFile = iconFileFrom(form);
 		const iconError = iconFile && validateIconFile(iconFile);
 		if (iconError) return fail(400, { message: iconError });
+		// Absent when the form didn't include the field (older clients); leave it unchanged then.
+		const rawVersionUrl = form.get('versionUrl');
+		const versionUrl = rawVersionUrl === null ? undefined : parseVersionUrl(String(rawVersionUrl));
+		if (versionUrl && 'error' in versionUrl) return fail(400, { message: versionUrl.error });
 
 		await updateProject(id, {
 			name: String(form.get('name') ?? '').trim(),
@@ -110,7 +115,8 @@ export const actions: Actions = {
 			status: statusFrom(form),
 			hiddenFields: parseHiddenFields(form.getAll('hidden').join(',')),
 			listWidth: listWidthFrom(form),
-			countSubtasks: countSubtasksFrom(form)
+			countSubtasks: countSubtasksFrom(form),
+			versionUrl: versionUrl?.url
 		});
 		if (iconFile) await setProjectIcon(id, iconFile);
 		else if (form.get('iconClear') === 'true') await setProjectIcon(id, null);

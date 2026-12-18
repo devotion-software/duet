@@ -53,6 +53,7 @@
 	import TagsCategoriesDialog from '#lib/components/TagsCategoriesDialog.svelte';
 	import ProjectIcon from '#lib/components/ProjectIcon.svelte';
 	import ProjectStatusBadge from '#lib/components/ProjectStatusBadge.svelte';
+	import ProjectVersion from '#lib/components/ProjectVersion.svelte';
 	import DeleteTaskDialog from '#lib/components/todo/DeleteTaskDialog.svelte';
 	import { liveCounts } from '#lib/stores/liveCounts.svelte';
 	import { confirmDelete } from '#lib/confirmDelete.svelte';
@@ -1053,6 +1054,7 @@
 				<div class="title-row">
 					<h1>{data.project.name}</h1>
 					<ProjectStatusBadge status={data.project.status} />
+					<ProjectVersion projectId={data.project.id} versionUrl={data.project.versionUrl} />
 				</div>
 				{#if data.project.description}
 					<p class="desc" title={data.project.description}>{data.project.description}</p>

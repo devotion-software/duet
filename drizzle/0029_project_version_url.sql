@@ -1,0 +1,1 @@
+ALTER TABLE `projects` ADD `version_url` varchar(500);
