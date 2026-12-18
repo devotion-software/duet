@@ -44,6 +44,8 @@ export interface ProjectSummary {
 	iconUrl: string | null;
 	font: ProjectFont;
 	status: ProjectStatus;
+	/** URL whose JSON `version` is shown on the project, if set. */
+	versionUrl: string | null;
 	role: Role;
 	/** The user's sidebar folder for the project, if any. */
 	folderId: string | null;
@@ -127,6 +129,7 @@ export async function listUserProjects(
 			iconUrl: projectIconUrl(r.project),
 			font: r.project.font,
 			status: r.project.status,
+			versionUrl: r.project.versionUrl,
 			role: r.role,
 			folderId: r.folderId,
 			sortOrder: r.sortOrder,

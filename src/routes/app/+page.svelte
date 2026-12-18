@@ -8,6 +8,7 @@
 	import ProjectBulkBar from '#lib/components/ProjectBulkBar.svelte';
 	import ProjectIcon from '#lib/components/ProjectIcon.svelte';
 	import ProjectStatusBadge from '#lib/components/ProjectStatusBadge.svelte';
+	import ProjectVersion from '#lib/components/ProjectVersion.svelte';
 	import UrgencyTaskList from '#lib/components/UrgencyTaskList.svelte';
 	import { toasts } from '#lib/components/ui/toast.svelte';
 	import { buildSidebar, moveSidebarItem, type SidebarDrag, type SidebarDrop } from '#lib/sidebar';
@@ -502,7 +503,10 @@
 										{/if}
 										<div class="card-head">
 											<span class="c-icon project-tile"><ProjectIcon icon={p.icon} iconUrl={p.iconUrl} /></span>
-											<span class="c-name truncate">{p.name}</span>
+											<span class="c-title">
+												<span class="c-name truncate">{p.name}</span>
+												<ProjectVersion projectId={p.id} versionUrl={p.versionUrl} variant="text" />
+											</span>
 											{#if total > 0 && s.open === s.onHold}
 												<span class="c-done" title="All tasks done">
 													<Icon name="check-circle" size={16} />
@@ -832,9 +836,13 @@
 		height: 34px;
 		font-size: 18px;
 	}
-	.c-name {
+	.c-title {
 		flex: 1;
 		min-width: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	.c-name {
 		font-weight: var(--weight-semibold);
 	}
 	.c-done {

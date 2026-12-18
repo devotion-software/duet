@@ -5,8 +5,13 @@
 		projectId: string;
 		/** The project's version URL; nothing is shown (or fetched) when it's empty. */
 		versionUrl: string | null | undefined;
+		/**
+		 * `pill` (project header) or `text`: plain small text that keeps its line while loading
+		 * and hides errors, for compact places like the home page cards.
+		 */
+		variant?: 'pill' | 'text';
 	}
-	let { projectId, versionUrl }: Props = $props();
+	let { projectId, versionUrl, variant = 'pill' }: Props = $props();
 
 	let result = $state<{ version?: string; error?: string } | null>(null);
 
@@ -48,7 +53,13 @@
 	);
 </script>
 
-{#if result?.version}
+{#if variant === 'text'}
+	{#if result?.version}
+		<span class="text" title="Version from {versionUrl}">{label}</span>
+	{:else if versionUrl && !result}
+		<span class="text" aria-hidden="true">&nbsp;</span>
+	{/if}
+{:else if result?.version}
 	<span class="version" title="Version from {versionUrl}">{label}</span>
 {:else if result?.error}
 	<span class="version error" title="{result.error} ({versionUrl})"
@@ -69,6 +80,16 @@
 		color: var(--text-muted);
 		background: var(--surface-inset);
 		border: 1px solid var(--border-subtle);
+	}
+	.text {
+		display: block;
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		line-height: var(--leading-normal);
+		color: var(--text-subtle);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.error {
 		font-family: inherit;
