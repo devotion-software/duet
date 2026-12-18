@@ -6,6 +6,11 @@ WORKDIR /app
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
 COPY . .
+# Optional: with these set, the build uploads source maps to Sentry (and deletes
+# them from ./build so they aren't served).
+ARG SENTRY_AUTH_TOKEN
+ARG SENTRY_ORG
+ARG SENTRY_PROJECT
 # The build loads the server code to analyse routes, and that code refuses to
 # load without DATABASE_URL, BETTER_AUTH_URL and a non-default
 # BETTER_AUTH_SECRET. It never connects or signs anything, and every env var is

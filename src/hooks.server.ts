@@ -3,9 +3,13 @@ import { error } from '@sveltejs/kit';
 import { auth } from '#lib/auth';
 import { APP_STYLES, type AppStyle } from '#lib/types';
 import { runWithRequestContext } from '#lib/server/request-context';
-import type { Handle } from '@sveltejs/kit/hooks';
+import * as Sentry from '@sentry/sveltekit';
+import { sentryTunnelHandle } from '#lib/server/sentryTunnel';
+import { sequence } from '@sveltejs/kit/hooks';
+import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
 
-export const handle: Handle = async ({ event, resolve }) => {
+/** Auth and the app-wide style. `handle` below wraps it in Sentry's. */
+const appHandle: Handle = async ({ event, resolve }) => {
 	// The status endpoint must answer even when auth or the database is failing, and
 	// monitors send no session, so skip the session lookup entirely.
 	if (event.url.pathname === '/health') {
@@ -36,6 +40,8 @@ export const handle: Handle = async ({ event, resolve }) => {
 	// client, never the browser, so its presence plus a resolved session is how we
 	// tell an AI-agent request apart from a real signed-in user.
 	event.locals.isAiAgent = Boolean(event.request.headers.get('x-api-key') && session);
+	// Just the id: #lib/sentry drops anything else about the user.
+	if (event.locals.user) Sentry.setUser({ id: event.locals.user.id });
 
 	// Apply the user's app-wide style on <html> during SSR so it's right before first
 	// paint (no flash) and consistent across devices. Validated so an unexpected stored
@@ -48,3 +54,21 @@ export const handle: Handle = async ({ event, resolve }) => {
 		})
 	);
 };
+
+/**
+ * The browser SDK's tunnel first, so replay recordings are scrubbed before they're forwarded
+ * (#lib/server/sentryTunnel). Then Sentry traces the request, and the app handles it. Without
+ * SENTRY_DSN both Sentry steps just pass the request on.
+ */
+export const handle: Handle = sequence(sentryTunnelHandle, Sentry.sentryHandle(), appHandle);
+
+/**
+ * Errors thrown by our code or something it calls go to Sentry (when SENTRY_DSN is set) and the
+ * console. Expected ones like `error(404, …)` and SvelteKit's own 404s aren't bugs, so they don't.
+ */
+export const handleError: HandleServerError = Sentry.handleErrorWithSentry<HandleServerError>(
+	({ kind, error, event }) => {
+		if (kind !== 'unknown') return;
+		console.error(`[request] ${event.request.method} ${event.route.id ?? '(no route)'}`, error);
+	}
+);
