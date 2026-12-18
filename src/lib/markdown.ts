@@ -118,20 +118,51 @@ const INLINE_CODE_RE = /`([^`\n]+)`/g;
 const TOKEN_RE =
 	/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|\*\*([^*\n]+)\*\*|(?<!\w)__([^_\n]+)__(?!\w)|\*([^*\n]+)\*|(?<!\w)_([^_\n]+)_(?!\w)/g;
 
-/** Split a task title on backtick `code` spans, `[text](url)` links, and `**bold**`/`*italic*`/`_italic_` for display. */
+// Characters a backslash can escape in a title, as in CommonMark: `\*` shows a literal `*`.
+const ESCAPABLE = '\\`*_[]()';
+// Each escaped character is swapped for a private-use placeholder while parsing, so the
+// token regexes can't see it, then swapped back once the segments are built.
+const PLACEHOLDER_BASE = 0xe000;
+const ESCAPE_RE = /\\([\\`*_[\]()])/g;
+const PLACEHOLDER_RE = /[-]/g;
+
+function hideEscapes(text: string): string {
+	return text.replace(ESCAPE_RE, (_, ch: string) =>
+		String.fromCharCode(PLACEHOLDER_BASE + ESCAPABLE.indexOf(ch))
+	);
+}
+
+/** Restore placeholders: as the bare character, or with its backslash inside code spans, where escapes don't apply. */
+function restoreEscapes(text: string, keepBackslash = false): string {
+	return text.replace(PLACEHOLDER_RE, (p) => {
+		const ch = ESCAPABLE[p.charCodeAt(0) - PLACEHOLDER_BASE];
+		return keepBackslash ? '\\' + ch : ch;
+	});
+}
+
+/**
+ * Split a task title on backtick `code` spans, `[text](url)` links, and `**bold**`/`*italic*`/`_italic_` for display.
+ * A backslash before one of `` \ ` * _ [ ] ( ) `` shows that character literally (e.g. `2 \* 3`).
+ */
 export function splitTitleSegments(title: string): TitleSegment[] {
+	const source = hideEscapes(title);
 	const segments: TitleSegment[] = [];
 
 	let last = 0;
 	let match: RegExpExecArray | null;
 	INLINE_CODE_RE.lastIndex = 0;
-	while ((match = INLINE_CODE_RE.exec(title))) {
-		if (match.index > last) segments.push(...splitEmphasis(title.slice(last, match.index)));
+	while ((match = INLINE_CODE_RE.exec(source))) {
+		if (match.index > last) segments.push(...splitEmphasis(source.slice(last, match.index)));
 		segments.push({ type: 'code', text: match[1] });
 		last = INLINE_CODE_RE.lastIndex;
 	}
-	if (last < title.length) segments.push(...splitEmphasis(title.slice(last)));
-	return segments;
+	if (last < source.length) segments.push(...splitEmphasis(source.slice(last)));
+
+	return segments.map((seg) =>
+		seg.type === 'link'
+			? { ...seg, text: restoreEscapes(seg.text), href: restoreEscapes(seg.href) }
+			: { ...seg, text: restoreEscapes(seg.text, seg.type === 'code') }
+	);
 }
 
 function splitEmphasis(text: string): TitleSegment[] {
