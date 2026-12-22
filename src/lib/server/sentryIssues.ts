@@ -16,9 +16,11 @@ import { newId } from './ids';
 import {
 	getIssue,
 	inspectToken,
+	installationsUrl,
 	linkIssueToTask,
 	listProjects,
 	listUnresolvedIssues,
+	ownsInstallation,
 	SentryError,
 	sentryHost
 } from './sentryApi';
@@ -75,6 +77,7 @@ export async function listConnections(userId: string): Promise<SentryConnectionS
 	return rows.map(({ installationId, linkCount, ...c }) => ({
 		...c,
 		linksBack: !!installationId,
+		installationsUrl: installationsUrl(c.orgSlug),
 		linkCount: Number(linkCount)
 	}));
 }
@@ -90,21 +93,42 @@ export async function addConnection(userId: string, orgSlug: string, token: stri
 		.where(and(eq(sentryConnections.userId, userId), eq(sentryConnections.orgSlug, orgSlug)))
 		.limit(1);
 	if (existing) throw new SentryError(`You’re already connected to ${orgSlug}. Replace its token instead`);
-	const info = await inspectToken(orgSlug, token);
+	const { kind } = await inspectToken(orgSlug, token);
 	const id = newId();
 	await db
 		.insert(sentryConnections)
-		.values({ id, userId, orgSlug, token: sealToken(token, userId, id), ...info });
+		.values({ id, userId, orgSlug, kind, token: sealToken(token, userId, id) });
 }
 
-/** False if the user has no such connection. */
-export async function replaceToken(userId: string, id: string, token: string): Promise<boolean> {
+/**
+ * Replaces the token, sets the installation id that lets tasks show on Sentry issues, or both.
+ * False if the user has no such connection.
+ */
+export async function updateConnection(
+	userId: string,
+	id: string,
+	changes: { token?: string; installationId?: string }
+): Promise<boolean> {
 	const [row] = await db.select().from(sentryConnections).where(ownConnection(userId, id)).limit(1);
 	if (!row) return false;
-	const info = await inspectToken(row.orgSlug, token);
+	const token = changes.token ?? tokenOf(row);
+	const { kind, canWrite } = await inspectToken(row.orgSlug, token);
+
+	let installationId: string | null = null;
+	if (changes.installationId) {
+		if (kind !== 'integration') throw new SentryError('Only an internal integration has an installation ID');
+		if (!canWrite)
+			throw new SentryError('To show tasks on Sentry issues, give the integration Issue & Event: Read & Write');
+		if (!(await ownsInstallation(row.orgSlug, token, changes.installationId)))
+			throw new SentryError('That installation ID isn’t for this integration');
+		installationId = changes.installationId;
+	} else if (row.installationId && kind === 'integration' && canWrite) {
+		// A new token for the same integration keeps working with the saved id.
+		if (await ownsInstallation(row.orgSlug, token, row.installationId)) installationId = row.installationId;
+	}
 	await db
 		.update(sentryConnections)
-		.set({ token: sealToken(token, userId, id), ...info })
+		.set({ kind, installationId, ...(changes.token ? { token: sealToken(token, userId, id) } : {}) })
 		.where(ownConnection(userId, id));
 	return true;
 }

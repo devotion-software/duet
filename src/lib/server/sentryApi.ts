@@ -80,8 +80,8 @@ const list = (data: unknown) => (Array.isArray(data) ? (data as Record<string, u
 
 export interface TokenInfo {
 	kind: 'integration' | 'personal';
-	/** Set when the token can link tasks back to issues. */
-	installationId: string | null;
+	/** Whether it can add things to issues. */
+	canWrite: boolean;
 }
 
 /** Checks a token can do what Duet needs in the organisation, and works out what kind it is. */
@@ -92,7 +92,7 @@ export async function inspectToken(orgSlug: string, token: string): Promise<Toke
 		);
 	const index = (await request(token, '')).data as {
 		auth?: { scopes?: string[] } | null;
-		user?: { username?: string; email?: string } | null;
+		user?: { email?: string } | null;
 	} | null;
 	const scopes = new Set(index?.auth?.scopes ?? []);
 	const can = (resource: string, levels = ['read', 'write', 'admin']) =>
@@ -109,17 +109,28 @@ export async function inspectToken(orgSlug: string, token: string): Promise<Toke
 		throw e;
 	}
 
-	// An integration acts as its own user, named "<integration slug>-<uuid>".
+	// An integration acts as its own user, with an address at this domain.
 	const isIntegration = !!index?.user?.email?.endsWith('@proxy-user.sentry.io');
-	if (!isIntegration) return { kind: 'personal', installationId: null };
-	const slug = index?.user?.username?.replace(/-[0-9a-f]{8}-?(?:[0-9a-f]{4}-?){3}[0-9a-f]{12}$/i, '');
-	let installationId: string | null = null;
-	if (slug && can('event', ['write', 'admin'])) {
-		const { data } = await request(token, `${org(orgSlug)}/sentry-app-installations/`);
-		const mine = list(data).find((i) => (i.app as { slug?: string } | undefined)?.slug === slug);
-		if (typeof mine?.uuid === 'string') installationId = mine.uuid;
+	return { kind: isIntegration ? 'integration' : 'personal', canWrite: can('event', ['write', 'admin']) };
+}
+
+/**
+ * Where a signed-in member can see the organisation's installation ids. An integration's own
+ * token can't list them: Sentry answers 404, because its user isn't a member.
+ */
+export function installationsUrl(orgSlug: string): string {
+	return new URL(`/api/0/${org(orgSlug)}/sentry-app-installations/`, baseUrl()).href;
+}
+
+/** Whether the installation is this integration's own, in this organisation. */
+export async function ownsInstallation(orgSlug: string, token: string, installationId: string): Promise<boolean> {
+	try {
+		const { data } = await request(token, `sentry-app-installations/${encodeURIComponent(installationId)}/`);
+		return (data as { organization?: { slug?: string } } | null)?.organization?.slug === orgSlug;
+	} catch (e) {
+		if (e instanceof SentryError && (e.status === 403 || e.status === 404)) return false;
+		throw e;
 	}
-	return { kind: 'integration', installationId };
 }
 
 export interface SentryProject {

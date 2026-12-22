@@ -10,10 +10,11 @@
 	let { connections: initial }: { connections: SentryConnectionSummary[] } = $props();
 
 	let connections = $state(untrack(() => initial));
-	/** The connection whose token is being replaced, or 'new' while adding one. */
+	/** The connection being edited, or 'new' while adding one. */
 	let editing = $state<string | null>(null);
 	let orgSlug = $state('');
 	let token = $state('');
+	let installationId = $state('');
 	let busy = $state(false);
 
 	// Runs on the Sentry page. Leaves out the query string, which can hold search terms.
@@ -23,7 +24,7 @@
 
 	function edit(id: string | null) {
 		editing = id;
-		orgSlug = token = '';
+		orgSlug = token = installationId = '';
 	}
 
 	async function send(url: string, init: RequestInit, done: string) {
@@ -44,7 +45,7 @@
 		e.preventDefault();
 		if (editing === 'new')
 			send('/api/user/sentry', { method: 'POST', body: JSON.stringify({ orgSlug, token }) }, 'Sentry connected');
-		else send(`/api/user/sentry/${editing}`, { method: 'PUT', body: JSON.stringify({ token }) }, 'Token replaced');
+		else send(`/api/user/sentry/${editing}`, { method: 'PUT', body: JSON.stringify({ token, installationId }) }, 'Connection updated');
 	}
 
 	function remove(c: SentryConnectionSummary) {
@@ -56,29 +57,53 @@
 	}
 </script>
 
-{#snippet form()}
+{#snippet form(c?: SentryConnectionSummary)}
 	<form onsubmit={save}>
-		{#if editing === 'new'}
+		{#if !c}
 			<label>
 				<span>Organisation slug</span>
 				<input bind:value={orgSlug} placeholder="acme, from acme.sentry.io" maxlength="100" autocapitalize="off" spellcheck="false" required />
 			</label>
 		{/if}
+		{#if c?.kind === 'integration'}
+			<label>
+				<span>Installation ID</span>
+				<input bind:value={installationId} class="mono" placeholder={c.linksBack ? 'Leave blank to keep the current one' : ''} maxlength="36" autocomplete="off" autocapitalize="off" spellcheck="false" />
+			</label>
+			<div class="help">
+				<p>
+					Shows tasks on the Sentry issue. While signed in to Sentry,
+					<a href={c.installationsUrl} target="_blank" rel="noopener noreferrer">open your installations</a>, find the one
+					whose app <code>slug</code> is your integration’s, and copy the <code>uuid</code> next to its
+					<code>status</code> (not the one inside <code>app</code>). The integration needs Issue & Event: Read & Write.
+				</p>
+			</div>
+		{/if}
 		<label>
-			<span>{editing === 'new' ? 'Token' : 'New token'}</span>
-			<input bind:value={token} type="password" class="mono" autocomplete="new-password" maxlength="500" required />
+			<span>{c ? 'New token' : 'Token'}</span>
+			<input
+				bind:value={token}
+				type="password"
+				class="mono"
+				placeholder={c?.kind === 'integration' ? 'Leave blank to keep the current one' : ''}
+				autocomplete="new-password"
+				maxlength="500"
+				required={c?.kind !== 'integration'}
+			/>
 		</label>
-		<div class="help">
-			<p>
-				<strong>Internal integration</strong> (recommended): in Sentry, go to Settings → Developer Settings and
-				create one with Organization: Read, Project: Read and Issue & Event: Read & Write. Tasks then show on the
-				Sentry issue too.
-			</p>
-			<p>
-				<strong>Personal token</strong>: create one with the scopes <code>org:read</code>,
-				<code>project:read</code> and <code>event:read</code>.
-			</p>
-		</div>
+		{#if c?.kind !== 'integration'}
+			<div class="help">
+				<p>
+					<strong>Internal integration</strong> (recommended): in Sentry, go to Settings → Developer Settings and
+					create one with Organization: Read, Project: Read and Issue & Event: Read & Write. Once it’s connected, you
+					can also show tasks on the Sentry issue.
+				</p>
+				<p>
+					<strong>Personal token</strong>: create one with the scopes <code>org:read</code>,
+					<code>project:read</code> and <code>event:read</code>.
+				</p>
+			</div>
+		{/if}
 		<div class="actions">
 			<Button variant="ghost" size="sm" onclick={() => edit(null)}>Cancel</Button>
 			<Button
@@ -86,9 +111,9 @@
 				size="sm"
 				type="submit"
 				loading={busy}
-				disabled={!token.trim() || (editing === 'new' && !orgSlug.trim())}
+				disabled={c ? !token.trim() && !installationId.trim() : !token.trim() || !orgSlug.trim()}
 			>
-				{editing === 'new' ? 'Connect' : 'Replace token'}
+				{c ? 'Save' : 'Connect'}
 			</Button>
 		</div>
 	</form>
@@ -109,19 +134,18 @@
 							</span>
 							{#if c.kind === 'integration' && !c.linksBack}
 								<span class="meta">
-									To show tasks on Sentry issues, give the integration Issue & Event: Read & Write, then replace the
-									token.
+									To show tasks on Sentry issues too, edit this and add its installation ID.
 								</span>
 							{/if}
 						</div>
-						<button class="icon-btn" title="Replace token" aria-label="Replace the token for {c.orgSlug}" onclick={() => edit(editing === c.id ? null : c.id)}>
+						<button class="icon-btn" title="Edit" aria-label="Edit the connection to {c.orgSlug}" onclick={() => edit(editing === c.id ? null : c.id)}>
 							<Icon name="pencil" size={15} />
 						</button>
 						<button class="icon-btn danger" title="Remove" aria-label="Remove {c.orgSlug}" onclick={() => remove(c)}>
 							<Icon name="trash" size={15} />
 						</button>
 					</div>
-					{#if editing === c.id}{@render form()}{/if}
+					{#if editing === c.id}{@render form(c)}{/if}
 				</li>
 			{/each}
 		</ul>
@@ -240,6 +264,10 @@
 		gap: var(--space-2);
 		font-size: var(--text-xs);
 		color: var(--text-muted);
+	}
+	.help a {
+		color: var(--accent);
+		text-decoration: underline;
 	}
 	.help code {
 		font-family: var(--font-mono);

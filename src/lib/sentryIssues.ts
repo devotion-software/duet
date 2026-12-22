@@ -40,6 +40,8 @@ export interface SentryConnectionSummary {
 	kind: 'integration' | 'personal';
 	/** Whether tasks also appear on the Sentry issue. */
 	linksBack: boolean;
+	/** Where to find an integration's installation id, which makes that possible. */
+	installationsUrl: string;
 	/** How many Duet projects' links use it. */
 	linkCount: number;
 }

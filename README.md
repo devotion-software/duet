@@ -89,7 +89,8 @@ Separate from Duet's own error monitoring (`SENTRY_DSN`). Each user connects the
 organisations under **Settings → Sentry**, with either:
 
 - an **internal integration** token: Organization: Read, Project: Read, Issue & Event:
-  Read & Write. Tasks also appear on the Sentry issue.
+  Read & Write. To show tasks on the Sentry issue too, edit the connection and add the
+  installation ID (Sentry doesn't let an integration look up its own).
 - a **personal token**: `org:read`, `project:read`, `event:read`. Read-only.
 
 Project owners then choose **Link Sentry projects** in the project menu. Tokens are
