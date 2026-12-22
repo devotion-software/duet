@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { enhance } from '$app/forms';
+	import { page } from '$app/state';
 	import Modal from './ui/Modal.svelte';
 	import Button from './ui/Button.svelte';
 	import TextField from './ui/TextField.svelte';
@@ -102,6 +103,8 @@
 	// An uploaded image overrides the emoji; `iconUrl` is what's shown (saved or a local preview).
 	let iconFile = $state<File | null>(null);
 	let iconUrl = $state<string | null>(project.iconUrl ?? null);
+	// The project whose image was picked to share, instead of uploading a file.
+	let iconFrom = $state<string | null>(null);
 	let iconPicker = $state<HTMLDetailsElement>();
 	let fileInput = $state<HTMLInputElement>();
 	// `font` is the applied value: a preset keyword or a custom family name. `fontText` is
@@ -123,6 +126,22 @@
 		{ value: 'advanced', label: 'Advanced' },
 		{ value: 'deleted', label: 'Deleted tasks' }
 	];
+
+	/** The image an icon URL points at: projects sharing an image have the same `v`. */
+	const imageOf = (url: string | null | undefined) => url?.split('?v=')[1] ?? null;
+
+	/** Every image in use across the user's projects, once each, with the projects using it. */
+	const projectImages = $derived.by(() => {
+		const images = new Map<string, { id: string; url: string; names: string[] }>();
+		for (const p of (page.data.projects ?? []) as { id: string; name: string; iconUrl: string | null }[]) {
+			const image = imageOf(p.iconUrl);
+			if (!image) continue;
+			const seen = images.get(image);
+			if (seen) seen.names.push(p.name);
+			else images.set(image, { id: p.id, url: p.iconUrl!, names: [p.name] });
+		}
+		return [...images.values()];
+	});
 
 	const colorValid = $derived(isValidColor(colorText));
 	const emojiValid = $derived(isValidEmoji(iconText));
@@ -335,7 +354,15 @@
 	function setIconFile(file: File | null) {
 		if (iconFile && iconUrl) URL.revokeObjectURL(iconUrl);
 		iconFile = file;
+		iconFrom = null;
 		iconUrl = file && URL.createObjectURL(file);
+	}
+
+	function pickProjectImage(image: { id: string; url: string }) {
+		setIconFile(null);
+		iconFrom = image.id;
+		iconUrl = image.url;
+		if (iconPicker) iconPicker.open = false;
 	}
 
 	function pickEmoji(e: string) {
@@ -389,6 +416,7 @@
 		style={accentStyle}
 		use:enhance={({ formData }) => {
 			if (iconFile) formData.set('iconFile', iconFile);
+			else if (iconFrom) formData.set('iconFrom', iconFrom);
 			else if (!iconUrl && project.iconUrl) formData.set('iconClear', 'true');
 			submitting = true;
 			return async ({ result, update }) => {
@@ -491,6 +519,28 @@
 								<span class="emoji-status">Invalid</span>
 							{/if}
 						</div>
+						{#if projectImages.length}
+							<div class="project-images">
+								<span class="images-label">From your projects</span>
+								<div class="emoji-grid images-grid">
+									{#each projectImages as image (image.url)}
+										{@const names = image.names.join(', ')}
+										{@const on = !iconFile && imageOf(iconUrl) === imageOf(image.url)}
+										<button
+											type="button"
+											class="emoji project-image"
+											class:sel={on}
+											aria-pressed={on}
+											aria-label="Use the image from {names}"
+											title={names}
+											onclick={() => pickProjectImage(image)}
+										>
+											<ProjectIcon iconUrl={image.url} />
+										</button>
+									{/each}
+								</div>
+							</div>
+						{/if}
 						<div class="emoji-actions">
 							<Button variant="ghost" size="sm" icon="upload" onclick={() => fileInput?.click()}>
 								Upload image or SVG…
@@ -937,7 +987,7 @@
 		z-index: var(--z-dropdown);
 		top: calc(100% + 6px);
 		left: 0;
-		width: 268px;
+		width: min(380px, calc(100vw - 72px));
 		padding: var(--space-2);
 		background: var(--surface-raised);
 		border: 1px solid var(--border);
@@ -946,7 +996,7 @@
 	}
 	.emoji-grid {
 		display: grid;
-		grid-template-columns: repeat(7, 1fr);
+		grid-template-columns: repeat(auto-fill, minmax(34px, 1fr));
 		gap: 2px;
 	}
 	.emoji-text {
@@ -986,6 +1036,26 @@
 		margin-top: var(--space-2);
 		padding-top: var(--space-2);
 		border-top: 1px solid var(--border);
+	}
+	.project-images {
+		margin-top: var(--space-2);
+		padding-top: var(--space-2);
+		border-top: 1px solid var(--border);
+	}
+	.images-label {
+		display: block;
+		margin-bottom: var(--space-1);
+		font-size: var(--text-xs);
+		color: var(--text-muted);
+	}
+	.images-grid {
+		/* Two and a half rows: hints that it scrolls, and keeps the upload button on screen. */
+		max-height: 88px;
+		overflow-y: auto;
+	}
+	.project-image {
+		display: grid;
+		place-items: center;
 	}
 	.emoji {
 		height: 34px;

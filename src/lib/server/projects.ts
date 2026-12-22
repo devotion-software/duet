@@ -277,7 +277,7 @@ export async function updateProject(
 export async function deleteProject(projectId: string) {
 	const iconKey = await getProjectIconKey(projectId);
 	await db.delete(projects).where(eq(projects.id, projectId));
-	if (iconKey) await deleteObject(iconKey);
+	if (iconKey) await deleteIconIfUnused(iconKey);
 }
 
 // ─── Image icons ────────────────────────────────────────────────────────────
@@ -313,7 +313,35 @@ export async function setProjectIcon(projectId: string, file: File | null) {
 		await putObject(key, new Uint8Array(await file.arrayBuffer()), file.type);
 	}
 	await db.update(projects).set({ iconKey: key }).where(eq(projects.id, projectId));
-	if (oldKey) await deleteObject(oldKey);
+	if (oldKey) await deleteIconIfUnused(oldKey);
+}
+
+/** Point a project at another project's image icon. Both then share one stored object. */
+export async function shareProjectIcon(projectId: string, sourceId: string) {
+	const oldKey = await db.transaction(async (tx) => {
+		// Locking the source stops its image being replaced (and deleted) before we reference it.
+		const rows = await tx
+			.select({ id: projects.id, iconKey: projects.iconKey })
+			.from(projects)
+			.where(inArray(projects.id, [projectId, sourceId]))
+			.for('update');
+		const key = rows.find((r) => r.id === sourceId)?.iconKey;
+		const current = rows.find((r) => r.id === projectId)?.iconKey;
+		if (!key || key === current) return null;
+		await tx.update(projects).set({ iconKey: key }).where(eq(projects.id, projectId));
+		return current;
+	});
+	if (oldKey) await deleteIconIfUnused(oldKey);
+}
+
+/** Delete a stored icon, unless another project still shares it. */
+async function deleteIconIfUnused(key: string) {
+	const [used] = await db
+		.select({ id: projects.id })
+		.from(projects)
+		.where(eq(projects.iconKey, key))
+		.limit(1);
+	if (!used) await deleteObject(key);
 }
 
 export async function getProjectIconKey(projectId: string): Promise<string | null> {

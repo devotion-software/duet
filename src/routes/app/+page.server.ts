@@ -4,8 +4,10 @@ import {
 	updateProject,
 	deleteProject,
 	getMembership,
+	getProjectIconKey,
 	parseHiddenFields,
 	setProjectIcon,
+	shareProjectIcon,
 	validateIconFile
 } from '#lib/server/projects';
 import { getHomeOverview } from '#lib/server/home';
@@ -68,6 +70,17 @@ function iconFileFrom(form: FormData): File | null {
 	return file instanceof File && file.size > 0 ? file : null;
 }
 
+/** The project whose image icon was picked to share, if any. */
+function iconSourceFrom(form: FormData): string | null {
+	return String(form.get('iconFrom') ?? '') || null;
+}
+
+/** Returns an error message if the user can't use `sourceId`'s image icon. */
+async function validateIconSource(userId: string, sourceId: string): Promise<string | null> {
+	const usable = (await getMembership(userId, sourceId)) && (await getProjectIconKey(sourceId));
+	return usable ? null : 'That project image is no longer available';
+}
+
 export const actions: Actions = {
 	createProject: async ({ request, locals }) => {
 		if (!locals.user) return fail(401, { message: 'Not signed in' });
@@ -75,7 +88,10 @@ export const actions: Actions = {
 		const name = String(form.get('name') ?? '').trim();
 		if (!name) return fail(400, { message: 'A project name is required' });
 		const iconFile = iconFileFrom(form);
-		const iconError = iconFile && validateIconFile(iconFile);
+		const iconSource = iconSourceFrom(form);
+		const iconError = iconFile
+			? validateIconFile(iconFile)
+			: iconSource && (await validateIconSource(locals.user.id, iconSource));
 		if (iconError) return fail(400, { message: iconError });
 
 		const { id, slug } = await createProject(locals.user.id, {
@@ -87,6 +103,7 @@ export const actions: Actions = {
 			status: statusFrom(form)
 		});
 		if (iconFile) await setProjectIcon(id, iconFile);
+		else if (iconSource) await shareProjectIcon(id, iconSource);
 		redirect(303, `/app/${slug}`);
 	},
 
@@ -99,7 +116,10 @@ export const actions: Actions = {
 		const role = await getMembership(locals.user.id, id);
 		if (!canManage(role)) return fail(403, { message: 'Only owners can edit the project' });
 		const iconFile = iconFileFrom(form);
-		const iconError = iconFile && validateIconFile(iconFile);
+		const iconSource = iconSourceFrom(form);
+		const iconError = iconFile
+			? validateIconFile(iconFile)
+			: iconSource && (await validateIconSource(locals.user.id, iconSource));
 		if (iconError) return fail(400, { message: iconError });
 		// Absent when the form didn't include the field (older clients); leave it unchanged then.
 		const rawVersionUrl = form.get('versionUrl');
@@ -119,6 +139,7 @@ export const actions: Actions = {
 			versionUrl: versionUrl?.url
 		});
 		if (iconFile) await setProjectIcon(id, iconFile);
+		else if (iconSource) await shareProjectIcon(id, iconSource);
 		else if (form.get('iconClear') === 'true') await setProjectIcon(id, null);
 		publish(id, { type: 'project.updated', payload: { id } });
 		return { success: true };

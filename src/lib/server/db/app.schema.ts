@@ -74,6 +74,7 @@ export const projects = mysqlTable(
 		accentGradient: varchar('accent_gradient', { length: 255 }),
 		icon: varchar('icon', { length: 16 }).notNull().default('📋'),
 		// Storage key of an uploaded image/SVG icon; when set it's shown instead of `icon`.
+		// Projects can share a key, so only delete the object once no project uses it.
 		iconKey: varchar('icon_key', { length: 255 }),
 		font: varchar('font', { length: 120 }).notNull().default('sans'),
 		// Comma-separated RowFields hidden from task rows; stored as hidden so new fields show by default.
