@@ -6,13 +6,18 @@
 	interface Props {
 		onAdd: (title: string) => Promise<void> | void;
 		onPasteMultiline?: (text: string) => void;
+		/**
+		 * Offered text pasted into an empty box. Return null to paste it as usual, or a promise
+		 * of whether it was dealt with (if not, it's put in the box after all).
+		 */
+		onPasteLink?: (text: string) => Promise<boolean> | null;
 		disabled?: boolean;
 		/** Match the project's glass style with a frosted, accent-tinted surface. */
 		glass?: boolean;
 		/** Extra controls anchored to the right of the input, e.g. defaults for new tasks. */
 		trailing?: Snippet;
 	}
-	let { onAdd, onPasteMultiline, disabled = false, glass = false, trailing }: Props = $props();
+	let { onAdd, onPasteMultiline, onPasteLink, disabled = false, glass = false, trailing }: Props = $props();
 
 	let title = $state('');
 	let busy = $state(false);
@@ -43,6 +48,18 @@
 		if (onPasteMultiline && /\r?\n/.test(text.trim())) {
 			e.preventDefault();
 			onPasteMultiline(text);
+			return;
+		}
+		const handling = title.trim() || busy ? null : onPasteLink?.(text.trim());
+		if (handling) {
+			e.preventDefault();
+			busy = true;
+			handling
+				.catch(() => false)
+				.then((handled) => {
+					busy = false;
+					if (!handled) title = text.trim() + title;
+				});
 		}
 	}
 

@@ -1,7 +1,7 @@
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
 import { and, asc, desc, eq } from 'drizzle-orm';
 import { db } from './db';
 import { projectSecrets } from './db/app.schema';
+import { decrypt as decryptValue, encrypt as encryptValue } from './encryption';
 import { newId } from './ids';
 
 export interface SecretSummary {
@@ -13,39 +13,11 @@ export interface SecretSummary {
 }
 
 // ─── Encryption ─────────────────────────────────────────────────────────────
-// AES-256-GCM with a key derived from SECRETS_KEY (falling back to the auth secret).
-// Changing whichever is in use makes existing secrets unreadable, so set SECRETS_KEY
-// in production and keep it stable.
-let cachedKey: Buffer | null = null;
-function encryptionKey(): Buffer {
-	if (cachedKey) return cachedKey;
-	const material = process.env.SECRETS_KEY || process.env.BETTER_AUTH_SECRET;
-	if (!material) throw new Error('SECRETS_KEY (or BETTER_AUTH_SECRET) must be set to store secrets');
-	cachedKey = Buffer.from(hkdfSync('sha256', material, 'duet', 'project-secrets:v1', 32));
-	return cachedKey;
-}
-
-// The project + secret ids are bound in as associated data, so a ciphertext copied
-// into another row (or project) fails to decrypt rather than leaking.
-function aad(projectId: string, secretId: string) {
-	return Buffer.from(`${projectId}:${secretId}`);
-}
-
-function encrypt(plain: string, projectId: string, secretId: string): string {
-	const iv = randomBytes(12);
-	const cipher = createCipheriv('aes-256-gcm', encryptionKey(), iv);
-	cipher.setAAD(aad(projectId, secretId));
-	const data = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
-	return [iv, cipher.getAuthTag(), data].map((b) => b.toString('base64url')).join('.');
-}
-
-function decrypt(stored: string, projectId: string, secretId: string): string {
-	const [iv, tag, data] = stored.split('.').map((p) => Buffer.from(p, 'base64url'));
-	const decipher = createDecipheriv('aes-256-gcm', encryptionKey(), iv);
-	decipher.setAAD(aad(projectId, secretId));
-	decipher.setAuthTag(tag);
-	return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
-}
+// Bound to the project + secret ids; see server/encryption.ts.
+const encrypt = (plain: string, projectId: string, secretId: string) =>
+	encryptValue(plain, 'project-secrets:v1', `${projectId}:${secretId}`);
+const decrypt = (stored: string, projectId: string, secretId: string) =>
+	decryptValue(stored, 'project-secrets:v1', `${projectId}:${secretId}`);
 
 // ─── Queries ────────────────────────────────────────────────────────────────
 const summaryColumns = {

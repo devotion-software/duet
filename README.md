@@ -23,6 +23,8 @@ Built with **SvelteKit 3** (Svelte 5 runes), **MariaDB** + **Drizzle ORM**,
   items, indented items become subtasks) and it's parsed into tasks.
 - **Copy for AI** — copy a whole task as markdown to hand to an assistant.
 - **Live collaboration** — changes stream to other open sessions over SSE.
+- **Sentry issues** — see a project's unresolved Sentry issues and turn them into
+  tasks, from Duet or with a bookmarklet on the Sentry page.
 - **Roles** — Owner / Editor / Viewer per project.
 - **Themeable** — light / dark / system, everything driven by CSS variables.
 
@@ -81,6 +83,19 @@ Create an OAuth app at <https://github.com/settings/developers> with callback
 `http://localhost:5180/api/auth/callback/github`, then set `GITHUB_CLIENT_ID` and
 `GITHUB_CLIENT_SECRET` in `.env`.
 
+### Sentry issues
+
+Separate from Duet's own error monitoring (`SENTRY_DSN`). Each user connects their Sentry
+organisations under **Settings → Sentry**, with either:
+
+- an **internal integration** token: Organization: Read, Project: Read, Issue & Event:
+  Read & Write. Tasks also appear on the Sentry issue.
+- a **personal token**: `org:read`, `project:read`, `event:read`. Read-only.
+
+Project owners then choose **Link Sentry projects** in the project menu. Tokens are
+encrypted with `SECRETS_KEY` and only used on the server. Set `SENTRY_API_BASE_URL` for a
+self-hosted Sentry.
+
 ## Scripts
 
 | Script | Description |
@@ -110,6 +125,9 @@ src/
 │     ├─ db/                  Drizzle client + schema (auth + app tables)
 │     ├─ projects.ts          Project & membership data access
 │     ├─ todos.ts             Todo / tag / category data access
+│     ├─ sentryIssues.ts      Sentry connections, project links, tasks from issues
+│     ├─ sentryApi.ts         Sentry API client
+│     ├─ encryption.ts        Encryption at rest for secrets and tokens
 │     ├─ realtime.ts          In-process pub/sub for SSE
 │     ├─ guard.ts             Per-request membership authorization
 │     └─ email.ts             OTP delivery (console in dev)

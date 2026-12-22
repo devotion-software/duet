@@ -20,7 +20,7 @@ const SECRET = /[A-Za-z0-9_-]{20,}/g;
 /** A query string or fragment inside a URL or path, up to whitespace or a quote. */
 const QUERY = /[?#][^\s"'`]*/g;
 /** A project page: its slug is made from the project's name. Other /app pages keep their path. */
-const PROJECT = /\/app\/(?!(?:settings|urgency)\b)[a-z0-9-]+/g;
+const PROJECT = /\/app\/(?!(?:settings|urgency|sentry)\b)[a-z0-9-]+/g;
 
 /** "/app/website-redesign-x1y2z?task=AbC…" → "/app/:project" */
 export function scrub(text: string): string;

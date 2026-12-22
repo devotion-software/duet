@@ -4,6 +4,7 @@ import { db } from '#lib/server/db';
 import { passkey, account, user, apikey } from '#lib/server/db/schema';
 import { clampListWidth } from '#lib/palette';
 import { auth } from '#lib/auth';
+import { listConnections } from '#lib/server/sentryIssues';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals }) => {
@@ -46,7 +47,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 	return {
 		passkeys,
 		providers: providers.map((p) => p.providerId),
-		apiKeys
+		apiKeys,
+		sentryConnections: await listConnections(locals.user.id)
 	};
 };
 

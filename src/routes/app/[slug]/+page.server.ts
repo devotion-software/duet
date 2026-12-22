@@ -6,6 +6,7 @@ import {
 	projectDefaultsFor
 } from '#lib/server/projects';
 import { listTodos, listTags, listCategories, listSavedViews } from '#lib/server/todos';
+import { sentryHost } from '#lib/server/sentryApi';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ params, locals }) => {
@@ -27,5 +28,5 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		listSavedViews(project.id, locals.user.id)
 	]);
 
-	return { project, todos, tags, categories, members, invites, savedViews };
+	return { project, todos, tags, categories, members, invites, savedViews, sentryHost: sentryHost() };
 };

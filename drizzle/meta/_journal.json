@@ -211,6 +211,13 @@
       "when": 1797589102067,
       "tag": "0029_project_version_url",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "5",
+      "when": 1797955982406,
+      "tag": "0030_sentry_connections",
+      "breakpoints": true
     }
   ]
 }

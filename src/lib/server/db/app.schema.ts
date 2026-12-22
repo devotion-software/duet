@@ -446,6 +446,74 @@ export const projectSecrets = mysqlTable(
 	(t) => [index('project_secrets_project_idx').on(t.projectId)]
 );
 
+// ─── Sentry ────────────────────────────────────────────────────────────────
+// `integration`: an internal integration's token, which can also link tasks back to issues.
+// `personal`: a user's own token, read-only.
+export const SENTRY_CONNECTION_KINDS = ['integration', 'personal'] as const;
+export type SentryConnectionKind = (typeof SENTRY_CONNECTION_KINDS)[number];
+
+// A user's access to one Sentry organisation. The token is encrypted at rest and never
+// sent to the browser (see server/sentryIssues.ts).
+export const sentryConnections = mysqlTable(
+	'sentry_connections',
+	{
+		id: id(),
+		userId: varchar('user_id', { length: 36 })
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		orgSlug: varchar('org_slug', { length: 100 }).notNull(),
+		kind: mysqlEnum('kind', SENTRY_CONNECTION_KINDS).notNull(),
+		// "iv.tag.ciphertext", each base64url.
+		token: text('token').notNull(),
+		// The integration's installation in the organisation, set only when its token may
+		// link tasks back to issues.
+		installationId: varchar('installation_id', { length: 64 }),
+		createdAt: createdAt(),
+		updatedAt: updatedAt()
+	},
+	(t) => [uniqueIndex('sentry_connections_unique').on(t.userId, t.orgSlug)]
+);
+
+// Sentry projects whose issues show on a Duet project. A Duet project can have several, but
+// each Sentry project belongs to one Duet project, so an issue always has one destination.
+export const sentryProjectLinks = mysqlTable(
+	'sentry_project_links',
+	{
+		id: id(),
+		projectId: varchar('project_id', { length: 36 })
+			.notNull()
+			.references(() => projects.id, { onDelete: 'cascade' }),
+		// Null once the connection is removed: the link stays, unavailable, until an owner
+		// links the project again.
+		connectionId: varchar('connection_id', { length: 36 }).references(() => sentryConnections.id, {
+			onDelete: 'set null'
+		}),
+		orgSlug: varchar('org_slug', { length: 100 }).notNull(),
+		sentryProjectId: varchar('sentry_project_id', { length: 32 }).notNull(),
+		sentryProjectSlug: varchar('sentry_project_slug', { length: 100 }).notNull(),
+		createdAt: createdAt()
+	},
+	(t) => [
+		uniqueIndex('sentry_project_links_unique').on(t.sentryProjectId),
+		index('sentry_project_links_project_idx').on(t.projectId)
+	]
+);
+
+// The task made from each Sentry issue. One row per issue: it's repointed when a new task
+// replaces one that was closed or deleted.
+export const sentryIssueTasks = mysqlTable(
+	'sentry_issue_tasks',
+	{
+		sentryIssueId: varchar('sentry_issue_id', { length: 32 }).primaryKey(),
+		todoId: varchar('todo_id', { length: 36 })
+			.notNull()
+			.references(() => todos.id, { onDelete: 'cascade' }),
+		createdAt: createdAt(),
+		updatedAt: updatedAt()
+	},
+	(t) => [index('sentry_issue_tasks_todo_idx').on(t.todoId)]
+);
+
 // ─── Relations ─────────────────────────────────────────────────────────────
 export const projectsRelations = relations(projects, ({ one, many }) => ({
 	owner: one(user, { fields: [projects.ownerId], references: [user.id] }),

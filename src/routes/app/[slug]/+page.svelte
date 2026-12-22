@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { browser } from '$app/env';
 	import { page } from '$app/state';
-	import { invalidateAll, replaceState } from '$app/navigation';
+	import { goto, invalidateAll, replaceState } from '$app/navigation';
 	import { tick } from 'svelte';
 	import { fly, slide } from 'svelte/transition';
 	import { flip } from 'svelte/animate';
@@ -50,6 +50,9 @@
 	import MembersDialog from '#lib/components/todo/MembersDialog.svelte';
 	import ProjectDialog from '#lib/components/ProjectDialog.svelte';
 	import SecretsDialog from '#lib/components/SecretsDialog.svelte';
+	import SentryButton from '#lib/components/SentryButton.svelte';
+	import SentryDialog from '#lib/components/SentryDialog.svelte';
+	import SentryLinksDialog from '#lib/components/SentryLinksDialog.svelte';
 	import TagsCategoriesDialog from '#lib/components/TagsCategoriesDialog.svelte';
 	import ProjectIcon from '#lib/components/ProjectIcon.svelte';
 	import ProjectStatusBadge from '#lib/components/ProjectStatusBadge.svelte';
@@ -57,6 +60,7 @@
 	import DeleteTaskDialog from '#lib/components/todo/DeleteTaskDialog.svelte';
 	import { liveCounts } from '#lib/stores/liveCounts.svelte';
 	import { confirmDelete } from '#lib/confirmDelete.svelte';
+	import { parseSentryIssueUrl, type SentryIssueTask } from '#lib/sentryIssues';
 	import { sanitizeColor, sanitizeGradient } from '#lib/color';
 	import { fontStyle } from '#lib/font';
 
@@ -136,6 +140,12 @@
 	let settingsOpen = $state(false);
 	let secretsOpen = $state(false);
 	let tagsCategoriesOpen = $state(false);
+	let sentryOpen = $state(false);
+	let sentryLinksOpen = $state(false);
+	/** Whether any Sentry project is linked; set by the button once it has loaded. */
+	let sentryLinked = $state(false);
+	/** Bumped when the links change, so the button counts again. */
+	let sentryRevision = $state(0);
 	let projectMenuOpen = $state(false);
 	let projectMenuAnchor: 'header' | 'floating' = $state('header');
 	let projectMenuHost: HTMLElement | undefined = $state();
@@ -762,6 +772,29 @@
 			tagIds: taskDefaults.tagIds
 		});
 	}
+	/** A Sentry issue link pasted as a new task goes to that issue, ready to become one. */
+	function pasteSentryLink(text: string): Promise<boolean> | null {
+		if (!parseSentryIssueUrl(text, data.sentryHost)) return null;
+		return (async () => {
+			const res = await fetch('/api/sentry/resolve', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ url: text })
+			});
+			const found = res.ok ? await res.json() : { error: 'Couldn’t look up that Sentry issue' };
+			if (found.error) {
+				toasts.info(found.error);
+				return false;
+			}
+			if (found.task?.slug) openSentryTask(found.task);
+			else await goto(`/app/sentry?url=${encodeURIComponent(text)}`);
+			return true;
+		})();
+	}
+	function openSentryTask(task: SentryIssueTask) {
+		if (task.projectId === data.project.id) selectTodo(task.id);
+		else goto(`/app/${task.slug}?task=${task.id}`);
+	}
 	function openImport(text = '') {
 		importText = text;
 		importOpen = true;
@@ -1016,6 +1049,14 @@
 		<button class="menu-item" onclick={() => { projectMenuOpen = false; tagsCategoriesOpen = true; }}>
 			<Icon name="tag" size={15} /> Tags & categories
 		</button>
+		<button class="menu-item" onclick={() => { projectMenuOpen = false; sentryLinksOpen = true; }}>
+			<Icon name="link" size={15} /> Link Sentry projects
+		</button>
+	{/if}
+	{#if sentryLinked}
+		<button class="menu-item" onclick={() => { projectMenuOpen = false; sentryOpen = true; }}>
+			<Icon name="alert-circle" size={15} /> Sentry issues
+		</button>
 	{/if}
 	{#if canManage && (canEdit || controller.items.length)}<hr />{/if}
 	{#if canEdit}
@@ -1097,6 +1138,12 @@
 				/>
 				{#if !search}<kbd class="search-kbd" aria-hidden="true">/</kbd>{/if}
 			</div>
+			<SentryButton
+				projectId={data.project.id}
+				revision={sentryRevision}
+				bind:linked={sentryLinked}
+				onclick={() => (sentryOpen = true)}
+			/>
 			{#if canEdit}
 				<Button class="btn-keys" variant="ghost" size="sm" icon="key" title="Keys & secrets" onclick={() => (secretsOpen = true)}>
 					Keys
@@ -1159,7 +1206,7 @@
 	>
 		{#if canEdit}
 			<div class="quick" class:glass={data.appStyle === 'glass'}>
-				<QuickAdd bind:this={quickAdd} glass={data.appStyle === 'glass'} onAdd={addTodo} onPasteMultiline={openImport}>
+				<QuickAdd bind:this={quickAdd} glass={data.appStyle === 'glass'} onAdd={addTodo} onPasteMultiline={openImport} onPasteLink={pasteSentryLink}>
 					{#snippet trailing()}
 						<AddTaskDefaults
 							value={taskDefaults}
@@ -1430,6 +1477,22 @@
 {#if canEdit}
 	<SecretsDialog bind:open={secretsOpen} projectId={data.project.id} />
 	<TagsCategoriesDialog bind:open={tagsCategoriesOpen} projectId={data.project.id} />
+{/if}
+<SentryDialog
+	bind:open={sentryOpen}
+	projectId={data.project.id}
+	clientId={controller.clientId}
+	{canEdit}
+	onCreated={(todo) => controller.merge([todo])}
+	onOpenTask={openSentryTask}
+	onManage={canManage ? () => (sentryLinksOpen = true) : undefined}
+/>
+{#if canManage}
+	<SentryLinksDialog
+		bind:open={sentryLinksOpen}
+		projectId={data.project.id}
+		onChanged={() => sentryRevision++}
+	/>
 {/if}
 
 <style>
@@ -1809,6 +1872,7 @@
 			width: 100px;
 		}
 		.project .proj-head .head-actions :global(.btn-keys),
+		.project .proj-head .head-actions :global(.btn-sentry),
 		.project .proj-head .head-actions :global(.btn-members) {
 			display: none;
 		}

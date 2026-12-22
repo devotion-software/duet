@@ -15,6 +15,7 @@
 	import Icon, { type IconName } from '#lib/components/ui/Icon.svelte';
 	import ListWidthField from '#lib/components/ListWidthField.svelte';
 	import Select from '#lib/components/ui/Select.svelte';
+	import SentryConnections from '#lib/components/SentryConnections.svelte';
 	import { compressImage } from '#lib/compressImage';
 
 	let { data, form } = $props();
@@ -680,6 +681,18 @@
 				{/each}
 			</ul>
 		{/if}
+	</section>
+
+	<!-- Sentry -->
+	<section class="card span-2" id="sentry">
+		<div class="card-head">
+			<span class="card-icon"><Icon name="alert-circle" size={16} /></span>
+			<div>
+				<h2>Sentry</h2>
+				<p>See Sentry issues on the projects you own, and turn them into tasks.</p>
+			</div>
+		</div>
+		<SentryConnections connections={data.sentryConnections} />
 	</section>
 
 	<!-- API keys -->
